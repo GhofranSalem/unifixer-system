@@ -118,6 +118,68 @@ const MIGRATIONS = [
   UPDATE invoice_lines SET from_ticket = 1 WHERE invoice_id IN (SELECT id FROM invoices WHERE ticket_id IS NOT NULL) AND description LIKE '%(' || (SELECT number FROM tickets WHERE tickets.id = (SELECT ticket_id FROM invoices WHERE invoices.id = invoice_lines.invoice_id)) || ')';
   UPDATE payments SET deposit_id = (SELECT d.id FROM ticket_deposits d WHERE d.invoice_id = payments.invoice_id AND d.amount = payments.amount AND d.method = payments.method LIMIT 1) WHERE reference LIKE 'Deposit%';
   `,
+  // Accounts, shifts, refunds, customer credit, commission records, storage places and warranty returns.
+  `
+  CREATE TABLE accounts (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'cash' CHECK (type IN ('cash','wallet','instapay','bank')),
+    active INTEGER NOT NULL DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+  CREATE TABLE shifts (
+    id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id),
+    opened_by INTEGER REFERENCES users(id), opened_at TEXT DEFAULT CURRENT_TIMESTAMP, opening_expected REAL NOT NULL, opening_counted REAL NOT NULL,
+    closed_by INTEGER REFERENCES users(id), closed_at TEXT, expected REAL, counted REAL, diff REAL, note TEXT NOT NULL DEFAULT '');
+  CREATE UNIQUE INDEX idx_shift_open ON shifts(account_id) WHERE closed_at IS NULL;
+  CREATE TABLE cash_moves (
+    id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id), amount REAL NOT NULL CHECK (amount <> 0),
+    type TEXT NOT NULL, category TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', ref_type TEXT NOT NULL DEFAULT '', ref_id INTEGER,
+    shift_id INTEGER REFERENCES shifts(id), reverses_id INTEGER UNIQUE REFERENCES cash_moves(id), user_id INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+  CREATE INDEX idx_cash_moves_acc ON cash_moves(account_id, id);
+  CREATE INDEX idx_cash_moves_ref ON cash_moves(ref_type, ref_id);
+  CREATE TABLE refunds (
+    id INTEGER PRIMARY KEY, number TEXT NOT NULL UNIQUE, invoice_id INTEGER NOT NULL REFERENCES invoices(id),
+    amount REAL NOT NULL CHECK (amount > 0), from_debt REAL NOT NULL DEFAULT 0, paid_back REAL NOT NULL DEFAULT 0, tax REAL NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0,
+    method TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL, user_id INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+  CREATE INDEX idx_refunds_invoice ON refunds(invoice_id);
+  CREATE TABLE refund_lines (
+    id INTEGER PRIMARY KEY, refund_id INTEGER NOT NULL REFERENCES refunds(id), invoice_line_id INTEGER NOT NULL REFERENCES invoice_lines(id),
+    qty REAL NOT NULL, amount REAL NOT NULL, restocked INTEGER NOT NULL DEFAULT 1);
+  CREATE TABLE commissions (
+    id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), ticket_id INTEGER REFERENCES tickets(id), invoice_id INTEGER REFERENCES invoices(id),
+    price REAL NOT NULL DEFAULT 0, parts REAL NOT NULL DEFAULT 0, part_fees REAL NOT NULL DEFAULT 0, reception_fee REAL NOT NULL DEFAULT 0,
+    rate REAL NOT NULL DEFAULT 0, base REAL NOT NULL DEFAULT 0, amount REAL NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+  CREATE INDEX idx_commissions_user ON commissions(user_id, created_at);
+  CREATE INDEX idx_commissions_invoice ON commissions(invoice_id);
+  ALTER TABLE customers ADD COLUMN credit_allowed INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE customers ADD COLUMN credit_limit REAL NOT NULL DEFAULT 0;
+  ALTER TABLE invoices ADD COLUMN refunded REAL NOT NULL DEFAULT 0;
+  ALTER TABLE tickets ADD COLUMN place TEXT NOT NULL DEFAULT '';
+  ALTER TABLE tickets ADD COLUMN warranty_of INTEGER REFERENCES tickets(id);
+  ALTER TABLE tickets ADD COLUMN delivered_at TEXT;
+  ALTER TABLE tickets ADD COLUMN warranty_until TEXT;
+  UPDATE tickets SET delivered_at = closed_at, warranty_until = CASE WHEN warranty_days > 0 THEN date(closed_at, '+' || warranty_days || ' days') END
+    WHERE closed_at IS NOT NULL AND invoice_id IS NOT NULL;
+  `,
+  // Suppliers' balances, part compatibility, staff pay, requested parts, follow-up and dealer prices.
+  `
+  CREATE TABLE suppliers (id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+  CREATE TABLE supplier_moves (
+    id INTEGER PRIMARY KEY, supplier_id INTEGER NOT NULL REFERENCES suppliers(id), type TEXT NOT NULL, amount REAL NOT NULL CHECK (amount <> 0),
+    note TEXT NOT NULL DEFAULT '', po_id INTEGER REFERENCES purchase_orders(id), user_id INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+  CREATE INDEX idx_supplier_moves ON supplier_moves(supplier_id);
+  CREATE TABLE fit_groups (id INTEGER PRIMARY KEY, part_type TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+  CREATE TABLE fit_models (id INTEGER PRIMARY KEY, group_id INTEGER NOT NULL REFERENCES fit_groups(id), model TEXT NOT NULL, model_key TEXT NOT NULL, UNIQUE (group_id, model_key));
+  CREATE INDEX idx_fit_key ON fit_models(model_key);
+  CREATE TABLE payroll_moves (
+    id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), month TEXT NOT NULL, type TEXT NOT NULL CHECK (type IN ('advance','bonus','deduction','pay')),
+    amount REAL NOT NULL CHECK (amount > 0), note TEXT NOT NULL DEFAULT '', created_by INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+  CREATE INDEX idx_payroll_month ON payroll_moves(month, user_id);
+  CREATE TABLE wanted (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL, customer_name TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open', user_id INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+  ALTER TABLE users ADD COLUMN salary REAL NOT NULL DEFAULT 0;
+  ALTER TABLE tickets ADD COLUMN followed_up_at TEXT;
+  ALTER TABLE customers ADD COLUMN dealer INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE items ADD COLUMN dealer_price REAL NOT NULL DEFAULT 0;
+  `,
 ];
 
 function migrate() {

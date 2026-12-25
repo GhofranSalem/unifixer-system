@@ -3,6 +3,8 @@
 const crypto = require('node:crypto');
 const { tx, all, get, run } = require('./db');
 const notify = require('./notify');
+const X = require('./shop');
+const M = require('./money'); // loads this file too: M is only used inside functions
 const { fold, foldSql, latinDigits, phoneQuery, intlPhone } = require('./text');
 
 // Database constraint errors become clear messages instead of "Server error".
@@ -110,7 +112,21 @@ const DEFAULT_SETTINGS = {
   public_url: '',
   repair_types: ['تغيير باغة', 'تغيير شاشة', 'بوردة', 'تغيير بطارية', 'سوكت شحن', 'تغيير الضهر', 'سوفت وير', 'كاميرا', 'سماعة / مايك', 'أضرار مياه', 'كشف', 'أخرى'],
   ticket_custom_fields: [],      // extra fields on every ticket, e.g. ["VIN", "Mileage", "Color"]
-  commission_basis: 'profit',    // 'profit' (revenue − parts cost) or 'revenue' (before tax)
+  // Technician commission: 'net' (price − parts − fees below), 'profit' (price − parts) or 'revenue' (price), all before tax.
+  commission_basis: 'net',
+  commission_part_fee: 25,       // taken off per part used, before the technician's share
+  commission_reception_fee: 10,  // taken off once per repair, before the technician's share
+  warranty_commission_back: true, // a warranty return takes the commission back from the first technician
+  // Optional screens. A shop turns on only what it uses.
+  features: { treasury: false, shifts: false, credit: false, slots: false, suppliers: false, fits: false, payroll: false, wanted: false, followup: false, dealers: false },
+  followup_days: 7,
+  followup_text: 'أهلًا {الاسم}، {المحل} بيطمن عليك. جهازك {الجهاز} شغال تمام؟ لو فيه أي ملاحظة ابعتلنا.',
+  method_accounts: {},           // payment method → account id
+  expense_categories: ['إيجار', 'مرتبات', 'كهرباء ومياه', 'إنترنت وتليفون', 'مواصلات وشحن', 'ضيافة', 'أدوات وعدة', 'تسويق', 'أخرى'],
+  slot_sections: ['A0', 'A1', 'B0', 'B1'],
+  slot_count: 2,                 // devices per drawer
+  tech_can_sell: false,          // technicians may sell and take payments
+  staff_max_discount: 10,        // % below the listed price that anyone under manager may give
   webhooks: [],                  // [{ url, events: ['*'] | ['ticket.created', ...] }]
 };
 const WEBHOOK_EVENTS = ['ticket.created', 'ticket.status_changed', 'ticket.deposit', 'invoice.created', 'invoice.paid', 'invoice.voided', 'customer.created', 'appointment.booked', 'stock.low'];
@@ -126,6 +142,7 @@ function getSettings() {
   for (const r of all('SELECT key, value FROM settings')) {
     try { s[r.key] = JSON.parse(r.value); } catch { s[r.key] = r.value; }
   }
+  s.features = { ...DEFAULT_SETTINGS.features, ...s.features };
   return s;
 }
 function updateSettings(patch) {
@@ -137,9 +154,9 @@ function updateSettings(patch) {
       return { url: String(h.url).trim(), events: events.length ? events : ['*'] };
     });
   }
-  if ('commission_basis' in patch && !['profit', 'revenue'].includes(patch.commission_basis)) throw new AppError('أساس العمولة لازم يكون الربح أو الإيراد');
-  const LISTS = ['ticket_statuses', 'closed_statuses', 'ready_statuses', 'cancelled_statuses', 'notify_statuses', 'checklist', 'repair_types', 'ticket_custom_fields'];
-  const LABELS = { closed_statuses: 'الحالات المقفولة', ready_statuses: 'حالات الجاهز للاستلام', cancelled_statuses: 'حالات الإلغاء', notify_statuses: 'حالات إبلاغ العميل', tax_rate: 'الضريبة', default_warranty_days: 'أيام الضمان', diagnostic_fee: 'رسوم الكشف' };
+  if ('commission_basis' in patch && !['net', 'profit', 'revenue'].includes(patch.commission_basis)) throw new AppError('أساس العمولة مش معروف');
+  const LISTS = ['ticket_statuses', 'closed_statuses', 'ready_statuses', 'cancelled_statuses', 'notify_statuses', 'checklist', 'repair_types', 'ticket_custom_fields', 'expense_categories', 'slot_sections'];
+  const LABELS = { closed_statuses: 'الحالات المقفولة', ready_statuses: 'حالات الجاهز للاستلام', cancelled_statuses: 'حالات الإلغاء', notify_statuses: 'حالات إبلاغ العميل', tax_rate: 'الضريبة', default_warranty_days: 'أيام الضمان', diagnostic_fee: 'رسوم الكشف', commission_part_fee: 'خصم القطعة', commission_reception_fee: 'خصم الريسبشن', staff_max_discount: 'أقصى خصم' };
   for (const k of LISTS) {
     if (!(k in patch)) continue;
     if (!Array.isArray(patch[k])) throw new AppError(`${LABELS[k] || k}: لازم تكون قايمة`);
@@ -153,11 +170,27 @@ function updateSettings(patch) {
     if (bad.length && k in patch) throw new AppError(`${LABELS[k]}: فيها حالات مش موجودة في قايمة الحالات: ${bad.join('، ')}`);
     if (bad.length) patch[k] = cur[k].filter((x) => statuses.includes(x));
   }
-  for (const k of ['tax_rate', 'default_warranty_days', 'diagnostic_fee']) if (k in patch) { patch[k] = num(patch[k]); if (patch[k] < 0) throw new AppError(`${LABELS[k]}: ما ينفعش بالسالب`); }
+  for (const k of ['tax_rate', 'default_warranty_days', 'diagnostic_fee', 'commission_part_fee', 'commission_reception_fee', 'staff_max_discount']) if (k in patch) { patch[k] = num(patch[k]); if (patch[k] < 0) throw new AppError(`${LABELS[k]}: ما ينفعش بالسالب`); }
   if ('timezone' in patch) { try { new Intl.DateTimeFormat('en-US', { timeZone: patch.timezone }); } catch { throw new AppError('المنطقة الزمنية مش معروفة'); } }
   if ('currency' in patch) { patch.currency = String(patch.currency).trim().toUpperCase(); if (!/^[A-Z]{3}$/.test(patch.currency)) throw new AppError('العملة لازم تكون كود من 3 حروف زي EGP'); }
   if ('public_url' in patch && patch.public_url && !/^https?:\/\/[^\s"'<>]+$/i.test(patch.public_url)) throw new AppError('رابط الموقع لازم يبدأ بـ https://');
+  if ('slot_sections' in patch) patch.slot_sections = [...new Set(patch.slot_sections.map(placeName))];
+  if ('slot_count' in patch) { patch.slot_count = int(patch.slot_count); if (patch.slot_count < 1 || patch.slot_count > 9) throw new AppError('عدد الأجهزة في الدرج من 1 لـ 9'); }
+  if ('followup_days' in patch) { patch.followup_days = int(patch.followup_days); if (patch.followup_days < 1 || patch.followup_days > 90) throw new AppError('المتابعة بعد التسليم من يوم لـ 90 يوم'); }
+  for (const k of ['tech_can_sell', 'warranty_commission_back']) if (k in patch) patch[k] = !!patch[k];
+  if ('features' in patch) {
+    const given = patch.features && typeof patch.features === 'object' ? patch.features : {};
+    patch.features = Object.fromEntries(Object.keys(DEFAULT_SETTINGS.features).map((k) => [k, !!(k in given ? given[k] : cur.features[k])]));
+    if (patch.features.shifts && given.treasury === undefined) patch.features.treasury = true;
+    if (!patch.features.treasury) patch.features.shifts = false;
+  }
+  if ('method_accounts' in patch) {
+    const map = patch.method_accounts && typeof patch.method_accounts === 'object' ? patch.method_accounts : {};
+    patch.method_accounts = Object.fromEntries(Object.entries({ ...cur.method_accounts, ...map }).filter(([k]) => Object.hasOwn(PAY_METHODS, k) && k !== 'store_credit').map(([k, v]) => [k, int(v)]));
+    for (const id of Object.values(patch.method_accounts)) if (!get('SELECT 1 FROM accounts WHERE id = ? AND active = 1', id)) throw new AppError('الخزنة المربوطة بطريقة الدفع مش موجودة أو مقفولة');
+  }
   tx(() => {
+    if (patch.features?.treasury) { const made = M.ensureAccounts(); if (made) patch.method_accounts = made; }
     for (const [k, v] of Object.entries(patch)) {
       if (!Object.prototype.hasOwnProperty.call(DEFAULT_SETTINGS, k)) continue;
       run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', k, JSON.stringify(v));
@@ -183,27 +216,32 @@ const has = (expr) => `instr(${foldSql(expr)}, ?) > 0`;
 const PHONE_DIGITS = "replace(replace(replace(replace(replace(c.phone,'-',''),' ',''),'(',''),')',''),'+','')";
 
 // ---------------------------------------------------------------- customers
-function searchCustomers({ q = '', limit = 50 } = {}) {
+const OWES = "(SELECT ROUND(COALESCE(SUM(MAX(i.total - i.refunded - i.paid, 0)),0),2) FROM invoices i WHERE i.customer_id = c.id AND i.status <> 'void')";
+function searchCustomers({ q = '', owing = false, limit = 50 } = {}) {
   const f = fold(q);
   const phone = phoneQuery(q);
   return all(
-    `SELECT c.*, (SELECT COUNT(*) FROM tickets t WHERE t.customer_id = c.id) AS ticket_count
+    `SELECT c.*, (SELECT COUNT(*) FROM tickets t WHERE t.customer_id = c.id) AS ticket_count, ${OWES} AS debt
      FROM customers c
-     WHERE ? = '' OR ${has("c.first_name || ' ' || c.last_name || char(10) || c.email || char(10) || c.company")}
-        OR (? <> '' AND instr(${PHONE_DIGITS}, ?) > 0)
+     WHERE (? = 0 OR ${OWES} > 0.004) AND (? = '' OR ${has("c.first_name || ' ' || c.last_name || char(10) || c.email || char(10) || c.company")}
+        OR (? <> '' AND instr(${PHONE_DIGITS}, ?) > 0))
      ORDER BY c.id DESC LIMIT ?`,
-    f, f, phone, phone, lim(limit, 50),
+    owing ? 1 : 0, f, f, phone, phone, lim(limit, 50),
   );
 }
 function getCustomer(id) {
   const c = get('SELECT * FROM customers WHERE id = ?', id);
   if (!c) throw notFound('العميل');
   c.tickets = all('SELECT id, number, status, brand, model, issue, created_at FROM tickets WHERE customer_id = ? ORDER BY id DESC', id);
-  c.invoices = all('SELECT id, number, status, total, paid, created_at FROM invoices WHERE customer_id = ? ORDER BY id DESC', id);
+  c.invoices = all('SELECT id, number, status, total, paid, refunded, created_at FROM invoices WHERE customer_id = ? ORDER BY id DESC', id);
+  c.debt = M.debtOf(c.id);
   return c;
 }
 function saveCustomer(data, id = null) {
-  const f = ['first_name', 'last_name', 'phone', 'email', 'company', 'address', 'notes'];
+  const f = ['first_name', 'last_name', 'phone', 'email', 'company', 'address', 'notes', 'credit_allowed', 'credit_limit', 'dealer'].filter((k) => !(k.startsWith('credit_') || k === 'dealer') || k in data);
+  if ('dealer' in data) data = { ...data, dealer: data.dealer ? 1 : 0 };
+  if ('credit_allowed' in data) data = { ...data, credit_allowed: data.credit_allowed ? 1 : 0 };
+  if ('credit_limit' in data) data = { ...data, credit_limit: Math.max(0, money(data.credit_limit)) };
   if ('phone' in data) data = { ...data, phone: latinDigits(data.phone).trim() };
   if (!id && !data.first_name) throw new AppError('اسم العميل مطلوب');
   if (id) {
@@ -238,8 +276,8 @@ function getItem(id) {
   return i;
 }
 function saveItem(data, id = null, actor) {
-  const f = ['sku', 'name', 'category', 'kind', 'cost', 'price', 'min_stock', 'supplier', 'supplier_sku', 'barcode', 'taxable'];
-  const val = (k) => (['cost', 'price', 'min_stock'].includes(k) ? Number(data[k]) || 0 : k === 'taxable' ? (data[k] === false || data[k] === 0 ? 0 : 1) : k === 'sku' ? (data[k] ? String(data[k]) : null) : String(data[k] ?? ''));
+  const f = ['sku', 'name', 'category', 'kind', 'cost', 'price', 'dealer_price', 'min_stock', 'supplier', 'supplier_sku', 'barcode', 'taxable'];
+  const val = (k) => (['cost', 'price', 'dealer_price', 'min_stock'].includes(k) ? Number(data[k]) || 0 : k === 'taxable' ? (data[k] === false || data[k] === 0 ? 0 : 1) : k === 'sku' ? (data[k] ? String(data[k]) : null) : String(data[k] ?? ''));
   return tx(() => {
     if (id) {
       if (!get('SELECT 1 FROM items WHERE id = ?', id)) throw notFound('الصنف');
@@ -352,7 +390,7 @@ function listTickets({ q = '', status = '', open = false, assigned_to = null, cu
   const closed = s.closed_statuses;
   const rows = all(
     `SELECT t.id, t.number, t.status, t.priority, t.due_date, t.device_type, t.brand, t.model, t.serial, t.issue,
-            t.estimate, t.created_at, t.updated_at, t.tracking_code, t.invoice_id, t.customer_id,
+            t.estimate, t.place, t.warranty_of, t.created_at, t.updated_at, t.tracking_code, t.invoice_id, t.customer_id,
             c.first_name || ' ' || c.last_name AS customer_name, c.phone AS customer_phone,
             u.name AS assigned_name, t.assigned_to
      FROM tickets t JOIN customers c ON c.id = t.customer_id LEFT JOIN users u ON u.id = t.assigned_to
@@ -385,6 +423,9 @@ function getTicket(idOrNumber) {
   t.deposits = all('SELECT d.*, u.name AS user_name FROM ticket_deposits d LEFT JOIN users u ON u.id = d.user_id WHERE ticket_id = ? ORDER BY d.id', t.id);
   t.deposit_total = money(t.deposits.filter((d) => !d.invoice_id).reduce((a, d) => a + d.amount, 0));
   t.time = all('SELECT tt.*, u.name AS user_name FROM ticket_time tt JOIN users u ON u.id = tt.user_id WHERE ticket_id = ? ORDER BY tt.id DESC', t.id);
+  t.original = t.warranty_of ? get('SELECT id, number, warranty_until FROM tickets WHERE id = ?', t.warranty_of) : null;
+  t.returns = all('SELECT id, number, status, created_at FROM tickets WHERE warranty_of = ? ORDER BY id DESC', t.id);
+  t.in_warranty = !!t.warranty_until && t.warranty_until >= localToday();
   t.minutes_total = Math.round(t.time.reduce((a, x) => a + (x.stopped_at ? x.minutes : (Date.now() - Date.parse(x.started_at)) / 60000), 0));
   return t;
 }
@@ -412,6 +453,7 @@ function createTicket(data, actor) {
     for (const it of data.items || []) addTicketItem({ ticket_id: id, ...it }, actor);
     if (Number(data.deposit?.amount) > 0) addDeposit({ ticket_id: id, ...data.deposit }, actor);
     audit(actor?.name, 'ticket.create', number);
+    if (data.place) run('UPDATE tickets SET place = ? WHERE id = ?', pickPlace(data.place, id), id);
     const full = getTicket(id);
     emit('ticket.created', { id: full.id, number: full.number, status: full.status, device: [full.brand, full.model].filter(Boolean).join(' '), repair_type: full.repair_type, issue: full.issue, estimate: full.estimate, due_date: full.due_date, tracking_code: full.tracking_code, customer: { id: full.customer_id, name: full.customer_name, phone: full.customer_phone, email: full.customer_email } });
     return full;
@@ -439,9 +481,11 @@ function checkTicketFields(data) {
 function updateTicket(id, data, actor) {
   const t = getTicket(id);
   const s = getSettings();
-  const f = ['priority', 'assigned_to', 'due_date', 'device_type', 'brand', 'model', 'serial', 'passcode', 'issue', 'estimate', 'warranty_days', 'pre_checklist', 'post_checklist', 'signature', 'repair_type', 'custom'];
+  const f = ['priority', 'assigned_to', 'due_date', 'device_type', 'brand', 'model', 'serial', 'passcode', 'issue', 'estimate', 'warranty_days', 'pre_checklist', 'post_checklist', 'signature', 'repair_type', 'custom', 'place'];
   checkTicketFields(data);
+  if ('assigned_to' in data && data.assigned_to !== t.assigned_to && t.invoice_id && !M.isManager(actor)) throw new AppError('بعد الفاتورة المدير بس يغيّر الفني، علشان العمولة', 403);
   return tx(() => {
+    if ('place' in data) data.place = pickPlace(data.place, t.id);
     const sets = f.filter((k) => k in data);
     if (sets.length) {
       run(`UPDATE tickets SET ${sets.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`,
@@ -451,18 +495,27 @@ function updateTicket(id, data, actor) {
     if ('assigned_to' in data && data.assigned_to !== t.assigned_to) {
       const u = data.assigned_to ? get('SELECT name FROM users WHERE id = ?', data.assigned_to) : null;
       addNote({ ticket_id: t.id, type: 'system', body: u ? `اتسند للفني ${u.name}` : 'اتشال الفني المسؤول' }, actor);
+      if (t.invoice_id) M.settleCommission(t.invoice_id);
     }
     if (data.status && data.status !== t.status) setTicketStatus({ ticket_id: t.id, status: data.status }, actor);
     return getTicket(t.id);
   });
 }
-function setTicketStatus({ ticket_id, status, notify_customer = true }, actor) {
+function setTicketStatus(args, actor) { return tx(() => changeTicketStatus(args, actor)); }
+function changeTicketStatus({ ticket_id, status, notify_customer = true }, actor) {
   const s = getSettings();
   if (!s.ticket_statuses.includes(status)) throw new AppError(`الحالة دي مش معروفة. الحالات المتاحة: ${s.ticket_statuses.join('، ')}`);
   const t = getTicket(ticket_id);
   if (t.status === status) return t;
   const closed = s.closed_statuses.includes(status);
-  run('UPDATE tickets SET status = ?, updated_at = ?, closed_at = ? WHERE id = ?', status, now(), closed ? now() : null, t.id);
+  const delivered = closed && !s.cancelled_statuses.includes(status);
+  if (delivered && t.invoice_id) { const inv = getInvoice(t.invoice_id); M.checkCredit({ customer_id: t.customer_id, owing: inv.balance, what: t.number }, actor); }
+  // The warranty runs from the hand-over. A warranty return keeps the first repair's date, so it never renews itself.
+  const until = !delivered ? null : t.original ? t.original.warranty_until : t.warranty_days > 0 ? addDays(localToday(), t.warranty_days) : null;
+  // Coming back into the shop: its old place may belong to another device by now.
+  const place = !delivered && t.delivered_at && t.place && placeTaken(t.place, t.id) ? '' : t.place;
+  run('UPDATE tickets SET status = ?, updated_at = ?, closed_at = ?, delivered_at = ?, warranty_until = ?, place = ? WHERE id = ?', status, now(), closed ? now() : null, delivered ? now() : null, until, place, t.id);
+  if (t.warranty_of) M.settleCommission(get('SELECT invoice_id FROM tickets WHERE id = ?', t.warranty_of).invoice_id); // a cancelled return gives the commission back
   addNote({ ticket_id: t.id, type: 'system', body: `الحالة: من "${t.status}" لـ "${status}"` }, actor);
   // Closing a ticket stops any running job timers.
   if (closed) for (const x of all('SELECT id FROM ticket_time WHERE ticket_id = ? AND stopped_at IS NULL', t.id)) stopTimerRow(x.id);
@@ -475,6 +528,51 @@ function setTicketStatus({ ticket_id, status, notify_customer = true }, actor) {
   }
   return getTicket(t.id);
 }
+// ---------------------------------------------------------------- where the device is kept
+const addDays = (day, n) => new Date(Date.parse(day) + n * 864e5).toISOString().slice(0, 10);
+const placeName = (v) => latinDigits(v).toUpperCase().replace(/\s+/g, '').slice(0, 20);
+const placesOf = (section, count) => (count > 1 ? Array.from({ length: count }, (_, i) => `${section}-${i + 1}`) : [section]);
+// A place is free again once the device is handed over. A cancelled job still sits in the shop until its place is cleared.
+const placeTaken = (place, exceptId = 0) => get('SELECT id, number FROM tickets WHERE place = ? AND delivered_at IS NULL AND id <> ?', place, exceptId);
+function pickPlace(v, ticketId = 0) {
+  const s = getSettings(); const name = placeName(v ?? '');
+  if (!name || !s.features.slots) return name;
+  if (s.slot_sections.includes(name) && s.slot_count > 1) {
+    const free = placesOf(name, s.slot_count).find((p) => !placeTaken(p, ticketId));
+    if (!free) throw new AppError(`الدرج ${name} كامل`);
+    return free;
+  }
+  if (!s.slot_sections.some((x) => placesOf(x, s.slot_count).includes(name))) throw new AppError(`مفيش مكان اسمه ${name}. الأدراج: ${s.slot_sections.join('، ')}`);
+  const other = placeTaken(name, ticketId);
+  if (other) throw new AppError(`المكان ${name} فيه جهاز تاني (${other.number})`);
+  return name;
+}
+function slotMap() {
+  const s = getSettings();
+  const used = new Map(all(`SELECT t.id, t.number, t.place, t.status, t.brand, t.model, c.first_name || ' ' || c.last_name AS customer_name FROM tickets t JOIN customers c ON c.id = t.customer_id WHERE t.place <> '' AND t.delivered_at IS NULL`).map((t) => [t.place, t]));
+  const sections = s.slot_sections.map((x) => ({ name: x, places: placesOf(x, s.slot_count).map((p) => { const t = used.get(p); used.delete(p); return { place: p, ticket: t || null }; }) }));
+  return { sections, elsewhere: [...used.values()] };
+}
+// ---------------------------------------------------------------- a repaired device that came back
+function warrantyReturn({ ticket_id, issue, reason = '' }, actor) {
+  if (!String(issue || '').trim()) throw new AppError('اكتب المشكلة اللي الجهاز رجع بيها');
+  return tx(() => {
+    const asked = getTicket(ticket_id);
+    const t = asked.warranty_of ? getTicket(asked.warranty_of) : asked;
+    const s = getSettings();
+    if (!t.delivered_at) throw new AppError('الجهاز لسه ماتسلّمش، فمفيش رجوع ضمان');
+    const open = t.returns.find((x) => !s.closed_statuses.includes(x.status));
+    if (open) throw new AppError(`الجهاز راجع ضمان ولسه مفتوح (${open.number})`);
+    if (!t.in_warranty && !(M.isManager(actor) && String(reason).trim())) throw new AppError(t.warranty_until ? `الضمان خلص في ${t.warranty_until}. المدير يقدر يستثنيه ويكتب السبب` : 'الجهاز من غير ضمان. المدير يقدر يستثنيه ويكتب السبب');
+    const n = createTicket({ customer_id: t.customer_id, device_type: t.device_type, brand: t.brand, model: t.model, serial: t.serial, passcode: t.passcode, repair_type: t.repair_type, assigned_to: t.assigned_to, issue, estimate: 0, warranty_days: 0, custom: t.custom }, actor);
+    run('UPDATE tickets SET warranty_of = ? WHERE id = ?', t.id, n.id);
+    addNote({ ticket_id: n.id, type: 'system', body: `رجوع ضمان من ${t.number}${t.in_warranty ? '' : ` (استثناء: ${String(reason).trim()})`}` }, actor);
+    addNote({ ticket_id: t.id, type: 'system', body: `الجهاز رجع ضمان: ${n.number}` }, actor);
+    if (!t.in_warranty) audit(actor?.name, 'warranty.override', { ticket: t.number, reason: String(reason).trim() });
+    M.settleCommission(t.invoice_id);
+    return getTicket(n.id);
+  });
+}
 function addNote({ ticket_id, type = 'internal', body }, actor) {
   if (!body) throw new AppError('اكتب نص الملاحظة');
   if (!['internal', 'diagnostic', 'system'].includes(type)) throw new AppError('نوع الملاحظة مش معروف');
@@ -484,15 +582,20 @@ function addNote({ ticket_id, type = 'internal', body }, actor) {
 }
 function addTicketItem({ ticket_id, item_id = null, description, qty = 1, unit_price, kind }, actor) {
   return tx(() => {
-    const t = get('SELECT id, number, invoice_id FROM tickets WHERE id = ?', ticket_id);
+    const t = get('SELECT id, number, invoice_id, warranty_of FROM tickets WHERE id = ?', ticket_id);
     if (!t) throw notFound('أمر الصيانة');
     if (t.invoice_id) throw new AppError('أمر الصيانة طلعت له فاتورة. الغي الفاتورة الأول علشان تعدّل القطع أو المصنعية');
     qty = posQty(qty);
     let item = null;
     if (item_id) { item = get('SELECT * FROM items WHERE id = ?', item_id); if (!item) throw notFound('الصنف'); }
+    if (item && unit_price != null && !t.warranty_of && !M.isManager(actor)) {
+      // The repair price list may set a lower price than the part alone; otherwise the staff discount limit applies.
+      const floor = Math.min(item.price * (1 - getSettings().staff_max_discount / 100), get('SELECT MIN(price) AS p FROM price_list WHERE item_id = ?', item.id).p ?? Infinity);
+      if (money(unit_price) < floor - 0.004) throw new AppError(`سعر "${item.name}" أقل من المسموح ليك. كلّم المدير`, 403);
+    }
     run('INSERT INTO ticket_items (ticket_id, item_id, description, qty, unit_price, unit_cost, kind, taxable) VALUES (?,?,?,?,?,?,?,?)',
       ticket_id, item_id, String(description || item?.name || 'مصنعية'), qty,
-      Math.max(0, money(unit_price ?? item?.price ?? 0)), item?.cost ?? 0, kind || (item ? (item.kind === 'service' ? 'labor' : 'part') : 'labor'), item ? item.taxable : 1);
+      t.warranty_of ? 0 : Math.max(0, money(unit_price ?? item?.price ?? 0)), item?.cost ?? 0, kind || (item ? (item.kind === 'service' ? 'labor' : 'part') : 'labor'), item ? item.taxable : 1);
     // Parts are reserved from stock the moment they are attached to a repair.
     if (item && item.kind !== 'service') adjustStock({ item_id, qty: -qty, reason: 'اتستخدمت في صيانة', ref: t.number }, actor);
     return getTicket(ticket_id);
@@ -510,7 +613,8 @@ function removeTicketItem({ ticket_id, line_id }, actor) {
   });
 }
 // ---------------------------------------------------------------- deposits (money taken before the invoice exists)
-function addDeposit({ ticket_id, amount, method = 'cash', reference = '' }, actor) {
+function addDeposit(args, actor) { return tx(() => takeDeposit(args, actor)); }
+function takeDeposit({ ticket_id, amount, method = 'cash', reference = '' }, actor) {
   const t = get('SELECT id, number, invoice_id FROM tickets WHERE id = ?', ticket_id);
   if (!t) throw notFound('أمر الصيانة');
   if (t.invoice_id) throw new AppError('أمر الصيانة طلعت له فاتورة. سجّل الدفعة على الفاتورة');
@@ -519,15 +623,18 @@ function addDeposit({ ticket_id, amount, method = 'cash', reference = '' }, acto
   if (!Object.hasOwn(PAY_METHODS, method)) throw new AppError('طريقة الدفع مش معروفة');
   if (method === 'store_credit') throw new AppError('رصيد العميل بيتستخدم وقت دفع الفاتورة');
   run('INSERT INTO ticket_deposits (ticket_id, method, amount, reference, user_id) VALUES (?,?,?,?,?)', t.id, method, amt, reference, actor?.id || null);
+  M.postPayment({ method, amount: amt, type: 'deposit', note: `عربون ${t.number}`, ref_type: 'ticket', ref_id: t.id }, actor);
   addNote({ ticket_id: t.id, type: 'system', body: `استلام عربون ${amt.toFixed(2)} (${PAY_METHODS[method]})` }, actor);
   emit('ticket.deposit', { ticket: t.number, amount: amt, method });
   return getTicket(t.id);
 }
-function removeDeposit({ ticket_id, deposit_id }, actor) {
+function removeDeposit(args, actor) { return tx(() => dropDeposit(args, actor)); }
+function dropDeposit({ ticket_id, deposit_id }, actor) {
   const d = get('SELECT * FROM ticket_deposits WHERE id = ? AND ticket_id = ?', deposit_id, ticket_id);
   if (!d) throw notFound('العربون');
   if (d.invoice_id) throw new AppError('العربون اتخصم من فاتورة قبل كده');
   run('DELETE FROM ticket_deposits WHERE id = ?', d.id);
+  M.postPayment({ method: d.method, amount: -d.amount, type: 'deposit_back', note: 'رد عربون', ref_type: 'ticket', ref_id: ticket_id }, actor);
   audit(actor?.name, 'deposit.remove', { ticket_id, amount: d.amount, method: d.method, taken_at: d.created_at });
   addNote({ ticket_id, type: 'system', body: `العربون ${d.amount.toFixed(2)} (${PAY_METHODS[d.method] || d.method}) اترد أو اتشال` }, actor);
   return getTicket(ticket_id);
@@ -599,7 +706,7 @@ function calcTotals(lines, discount, taxRate) {
   const tax = money(taxable * (taxRate / 100));
   return { subtotal, discount: d, tax, total: money(subtotal - d + tax) };
 }
-function createInvoice({ customer_id = null, ticket_id = null, lines = [], discount = 0, notes = '', payments = [] }, actor) {
+function createInvoice({ customer_id = null, ticket_id = null, lines = [], discount = 0, notes = '', payments = [], allow_short = false }, actor) {
   const s = getSettings();
   return tx(() => {
     if (!Array.isArray(lines)) throw new AppError('بنود الفاتورة لازم تكون قايمة');
@@ -619,16 +726,26 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
       customer_id = int(customer_id);
     } else customer_id = null;
     if (!finalLines.length) throw new AppError('الفاتورة لازم يكون فيها بند واحد على الأقل');
+    const dealer = s.features.dealers && customer_id && get('SELECT dealer FROM customers WHERE id = ?', customer_id)?.dealer;
+    const listPrice = (item) => (dealer && item.dealer_price > 0 ? item.dealer_price : item.price);
     const norm = finalLines.map((l) => {
       const item = l.item_id ? get('SELECT * FROM items WHERE id = ?', l.item_id) : null;
       if (l.item_id && !item) throw notFound('الصنف');
       return {
         item_id: item?.id || null, description: String(l.description || item?.name || 'صنف'), qty: l.from_ticket ? num(l.qty, 1) : posQty(l.qty ?? 1),
-        unit_price: Math.max(0, money(l.unit_price ?? item?.price ?? 0)), unit_cost: Math.max(0, num(l.unit_cost ?? item?.cost ?? 0)),
+        unit_price: Math.max(0, money(l.unit_price ?? (item ? listPrice(item) : 0))), unit_cost: Math.max(0, num(l.unit_cost ?? item?.cost ?? 0)),
         taxable: l.taxable ?? item?.taxable ?? 1 ? 1 : 0, from_ticket: !!l.from_ticket,
       };
     });
     const totals = calcTotals(norm, discount, Number(s.tax_rate) || 0);
+    if (!M.isManager(actor)) {
+      // Below the listed price only as far as the owner allows. Repair lines were priced when the job was agreed.
+      const listed = norm.reduce((a, l) => a + l.qty * Math.max(l.unit_price, l.from_ticket || !l.item_id ? 0 : listPrice(get('SELECT * FROM items WHERE id = ?', l.item_id))), 0);
+      if (totals.subtotal - totals.discount < listed * (1 - s.staff_max_discount / 100) - 0.004) throw new AppError(`الخصم أكبر من المسموح ليك (${s.staff_max_discount}%). كلّم المدير`, 403);
+      const short = norm.find((l) => l.item_id && !l.from_ticket && get("SELECT 1 FROM items WHERE id = ? AND kind <> 'service' AND stock < ?", l.item_id, l.qty));
+      if (short && !allow_short) throw new AppError(`المتاح من "${short.description}" أقل من المطلوب`);
+      if (short) audit(actor?.name, 'sale.short_stock', short.description);
+    }
     const number = nextNumber('invoices', s.invoice_prefix);
     const r = run('INSERT INTO invoices (number, customer_id, ticket_id, subtotal, discount, tax, total, notes, created_by) VALUES (?,?,?,?,?,?,?,?,?)',
       number, customer_id, ticket_id, totals.subtotal, totals.discount, totals.tax, totals.total, notes, actor?.id || null);
@@ -665,6 +782,7 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
     }
     audit(actor?.name, 'invoice.create', number);
     const inv = getInvoice(id);
+    if (ticket_id) M.settleCommission(id); else M.checkCredit({ customer_id, owing: inv.balance, what: number }, actor);
     emit('invoice.created', inv);
     return inv;
   });
@@ -675,16 +793,17 @@ function getInvoice(idOrNumber) {
                    FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id LEFT JOIN tickets t ON t.id = i.ticket_id
                    WHERE i.id = ? OR i.number = ?`, Number(idOrNumber) || -1, String(idOrNumber));
   if (!inv) throw notFound('الفاتورة');
-  inv.lines = all('SELECT * FROM invoice_lines WHERE invoice_id = ?', inv.id);
+  inv.lines = all(`SELECT l.*, COALESCE((SELECT SUM(qty) FROM refund_lines r WHERE r.invoice_line_id = l.id),0) AS returned, COALESCE((SELECT SUM(amount) FROM refund_lines r WHERE r.invoice_line_id = l.id),0) AS returned_amount FROM invoice_lines l WHERE invoice_id = ?`, inv.id);
+  inv.refunds = all('SELECT * FROM refunds WHERE invoice_id = ? ORDER BY id', inv.id);
   inv.payments = all('SELECT * FROM payments WHERE invoice_id = ? ORDER BY id', inv.id);
-  inv.balance = Math.max(0, money(inv.total - inv.paid));
-  inv.overpaid = Math.max(0, money(inv.paid - inv.total));
+  inv.balance = Math.max(0, money(inv.total - inv.refunded - inv.paid));
+  inv.overpaid = Math.max(0, money(inv.paid - (inv.total - inv.refunded)));
   return inv;
 }
 function listInvoices({ q = '', status = '', from = '', to = '', limit = 200 } = {}) {
   const f = fold(q);
   from = isDate(dateOnly(from)) ? dateOnly(from) : ''; to = isDate(dateOnly(to)) ? dateOnly(to) : '';
-  return all(`SELECT i.id, i.number, i.status, i.total, i.paid, i.created_at, i.ticket_id,
+  return all(`SELECT i.id, i.number, i.status, i.total, i.paid, i.refunded, i.created_at, i.ticket_id,
                      c.first_name || ' ' || c.last_name AS customer_name
               FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id
               WHERE (? = '' OR ${has("i.number || char(10) || COALESCE(c.first_name || ' ' || c.last_name, '')")})
@@ -694,7 +813,7 @@ function listInvoices({ q = '', status = '', from = '', to = '', limit = 200 } =
 function syncPaid(invoiceId) {
   const inv = get('SELECT total FROM invoices WHERE id = ?', invoiceId);
   const paid = money(get('SELECT COALESCE(SUM(amount),0) AS p FROM payments WHERE invoice_id = ?', invoiceId).p);
-  run("UPDATE invoices SET paid = ?, status = CASE WHEN status = 'void' THEN 'void' WHEN ? >= total THEN 'paid' WHEN ? > 0 THEN 'partial' ELSE 'unpaid' END WHERE id = ?", paid, paid, paid, invoiceId);
+  run("UPDATE invoices SET paid = ?, status = CASE WHEN status = 'void' THEN 'void' WHEN refunded > 0 AND refunded >= total - 0.004 THEN 'refunded' WHEN ? >= total - refunded - 0.004 THEN 'paid' WHEN ? > 0 THEN 'partial' ELSE 'unpaid' END WHERE id = ?", paid, paid, paid, invoiceId);
   return inv;
 }
 function recordPayment({ invoice_id, method = 'cash', amount, reference = '' }, actor) {
@@ -712,7 +831,9 @@ function recordPayment({ invoice_id, method = 'cash', amount, reference = '' }, 
       run('UPDATE customers SET store_credit = store_credit - ? WHERE id = ?', amt, inv.customer_id);
     }
     run('INSERT INTO payments (invoice_id, method, amount, reference, user_id) VALUES (?,?,?,?,?)', inv.id, method, amt, String(reference || ''), actor?.id || null);
+    M.postPayment({ method, amount: amt, type: 'sale', note: inv.number, ref_type: 'invoice', ref_id: inv.id }, actor);
     syncPaid(inv.id);
+    if (inv.ticket_id) M.settleCommission(inv.id);
     const after = getInvoice(inv.id);
     if (after.status === 'paid') emit('invoice.paid', { number: after.number, total: after.total, customer: after.customer_name });
     return after;
@@ -722,6 +843,7 @@ function voidInvoice(id, actor) {
   return tx(() => {
     const inv = getInvoice(id);
     if (inv.status === 'void') return inv;
+    if (inv.refunded > 0) throw new AppError('الفاتورة عليها مرتجع. رجّع الباقي منها بدل الإلغاء');
     // If an excess deposit became store credit and the customer has already spent it, voiding would hand the credit out twice.
     if (inv.ticket_id && inv.customer_id && inv.payments.some((p) => p.deposit_id)) {
       const deposits = money(inv.payments.filter((p) => p.deposit_id).reduce((a, p) => a + p.amount, 0));
@@ -748,6 +870,8 @@ function voidInvoice(id, actor) {
       syncPaid(inv.id);
     }
     const refundDue = money(inv.payments.filter((p) => !p.deposit_id && p.method !== 'store_credit').reduce((a, p) => a + p.amount, 0));
+    for (const p of inv.payments.filter((x) => !x.deposit_id)) M.postPayment({ method: p.method, amount: -p.amount, type: 'void', note: `إلغاء ${inv.number}`, ref_type: 'invoice', ref_id: inv.id }, actor);
+    M.settleCommission(inv.id);
     if (refundDue > 0) audit(actor?.name, 'invoice.void.refund_due', { invoice: inv.number, amount: refundDue });
     if (inv.ticket_id) addNote({ ticket_id: inv.ticket_id, type: 'system', body: `الفاتورة ${inv.number} اتلغت${credit ? `، ورجع ${credit.toFixed(2)} لرصيد العميل` : ''}${refundDue ? `، والعميل كان دافع ${refundDue.toFixed(2)}: رجّعها له أو سجّلها على الفاتورة الجديدة` : ''}` }, actor);
     emit('invoice.voided', { number: inv.number });
@@ -807,6 +931,7 @@ function receivePO({ po_id, lines }, actor) {
     if (po.status === 'cancelled') throw new AppError('أمر الشراء ملغي');
     if (po.status === 'received') throw new AppError('أمر الشراء اتستلم بالكامل');
     const todo = lines?.length ? lines : po.lines.map((l) => ({ line_id: l.id, qty: l.qty - l.received_qty }));
+    let value = 0;
     for (const { line_id, qty: rawQty } of todo) {
       const l = po.lines.find((x) => x.id === Number(line_id));
       if (!l) throw new AppError(`البند ${line_id} مش في أمر الشراء ده`);
@@ -814,9 +939,13 @@ function receivePO({ po_id, lines }, actor) {
       if (qty === 0) continue;
       if (qty < 0) throw new AppError('الكمية المستلمة ما ينفعش تكون بالسالب');
       run('UPDATE po_lines SET received_qty = received_qty + ? WHERE id = ?', qty, line_id);
+      const item = get('SELECT stock, cost FROM items WHERE id = ?', l.item_id); const had = Math.max(0, item.stock);
       adjustStock({ item_id: l.item_id, qty, reason: 'استلام مشتريات', ref: po.number }, actor);
-      if (l.unit_cost) run('UPDATE items SET cost = ? WHERE id = ?', l.unit_cost, l.item_id);
+      // Cost is the average of what is on the shelf and what just arrived, so one dear batch doesn't reprice old stock.
+      if (l.unit_cost) run('UPDATE items SET cost = ? WHERE id = ?', money((had * (item.cost || l.unit_cost) + qty * l.unit_cost) / (had + qty)), l.item_id);
+      value += qty * l.unit_cost;
     }
+    X.goodsReceived(po, value, actor);
     const after = getPO(po_id);
     const full = after.lines.every((l) => l.received_qty >= l.qty);
     run('UPDATE purchase_orders SET status = ?, received_at = ? WHERE id = ?', full ? 'received' : 'partial', full ? now() : null, po_id);
@@ -889,13 +1018,27 @@ function report({ from, to } = {}) {
   const day = localDay;
   const inv = `status <> 'void' AND ${day('created_at')} BETWEEN ? AND ?`;
   const sales = get(`SELECT COUNT(*) AS invoices, COALESCE(SUM(total),0) AS revenue, COALESCE(SUM(tax),0) AS tax,
-                            COALESCE(SUM(MAX(total - paid, 0)),0) AS outstanding FROM invoices WHERE ${inv}`, f, t);
+                            COALESCE(SUM(MAX(total - refunded - paid, 0)),0) AS outstanding FROM invoices WHERE ${inv}`, f, t);
+  const between = `${day('created_at')} BETWEEN ? AND ?`;
+  // Refunds count on the day they happened, so a closed month never changes.
+  const back = get(`SELECT COALESCE(SUM(amount),0) AS amount, COALESCE(SUM(tax),0) AS tax, COALESCE(SUM(cost),0) AS cost, COUNT(*) AS n FROM refunds WHERE ${between}`, f, t);
+  sales.revenue -= back.amount; sales.tax -= back.tax;
   const cogs = get(`SELECT COALESCE(SUM(l.qty * l.unit_cost),0) AS cogs FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
-                    WHERE i.status <> 'void' AND ${day('i.created_at')} BETWEEN ? AND ?`, f, t).cogs;
+                    WHERE i.status <> 'void' AND ${day('i.created_at')} BETWEEN ? AND ?`, f, t).cogs - back.cost;
+  const gross = money(sales.revenue - sales.tax - cogs);
+  const expenses = all(`SELECT category, ROUND(-SUM(amount),2) AS amount FROM cash_moves WHERE type = 'expense' AND ${between} GROUP BY category HAVING ABS(SUM(amount)) > 0.004 ORDER BY amount DESC`, f, t);
+  const commissions = money(get(`SELECT COALESCE(SUM(amount),0) AS v FROM commissions WHERE ${between}`, f, t).v);
+  const cashOf = (type) => money(get(`SELECT COALESCE(SUM(amount),0) AS v FROM cash_moves WHERE type = ? AND ${between}`, type, f, t).v);
+  const warrantyCost = money(get(`SELECT COALESCE(SUM(i.qty * i.unit_cost),0) AS v FROM ticket_items i JOIN tickets t ON t.id = i.ticket_id WHERE t.warranty_of IS NOT NULL AND t.invoice_id IS NULL AND ${day('t.created_at')} BETWEEN ? AND ?`, f, t).v);
+  // With staff pay switched on, what was handed to staff replaces earned commission, which is part of that pay.
+  const staffPaid = s.features.payroll ? money(get(`SELECT COALESCE(SUM(amount),0) AS v FROM payroll_moves WHERE type IN ('pay','advance') AND ${between}`, f, t).v) : null;
+  const other = { staff_paid: staffPaid, expenses: money(expenses.reduce((a, x) => a + x.amount, 0)), commissions, warranty_cost: warrantyCost, shift_diff: cashOf('shift_diff'), other_income: cashOf('other_income') };
   return {
+    refunds: { n: back.n, amount: money(back.amount) }, expenses,
+    net: { gross_profit: gross, ...other, profit: money(gross - other.expenses - (staffPaid ?? other.commissions) - other.warranty_cost + other.shift_diff + other.other_income) },
     from: f, to: t, currency: s.currency, timezone: s.timezone,
-    sales: { ...sales, revenue: money(sales.revenue), tax: money(sales.tax), outstanding: money(sales.outstanding), cogs: money(cogs), gross_profit: money(sales.revenue - sales.tax - cogs) },
-    daily: all(`SELECT ${day('created_at')} AS day, ROUND(SUM(total),2) AS revenue, COUNT(*) AS invoices FROM invoices WHERE ${inv} GROUP BY day ORDER BY day`, f, t),
+    sales: { ...sales, revenue: money(sales.revenue), tax: money(sales.tax), outstanding: money(sales.outstanding), cogs: money(cogs), gross_profit: gross },
+    daily: all(`SELECT ${day('created_at')} AS day, ROUND(SUM(total),2) AS revenue, SUM(n) AS invoices FROM (SELECT created_at, total, 1 AS n FROM invoices WHERE status <> 'void' UNION ALL SELECT created_at, -amount, 0 FROM refunds) WHERE ${between} GROUP BY day ORDER BY day`, f, t),
     payments_by_method: all(`SELECT method, ROUND(SUM(amount),2) AS amount FROM (
         SELECT p.method, p.amount, p.created_at FROM payments p JOIN invoices i ON i.id = p.invoice_id WHERE i.status <> 'void'
         UNION ALL SELECT method, amount, created_at FROM ticket_deposits WHERE invoice_id IS NULL)
@@ -917,8 +1060,8 @@ function report({ from, to } = {}) {
 }
 
 // Revenue/cost per invoiced repair. Revenue is before tax, after discount.
-const repairRows = () => `SELECT t.id AS ticket_id, t.repair_type, t.assigned_to, i.subtotal - i.discount AS revenue,
-       (SELECT COALESCE(SUM(qty * unit_cost),0) FROM invoice_lines WHERE invoice_id = i.id) AS cost
+const repairRows = () => `SELECT t.id AS ticket_id, t.repair_type, t.assigned_to, (i.subtotal - i.discount) * CASE WHEN i.total > 0 THEN 1 - i.refunded / i.total ELSE 1 END AS revenue,
+       (SELECT COALESCE(SUM(qty * unit_cost),0) FROM invoice_lines WHERE invoice_id = i.id) - (SELECT COALESCE(SUM(cost),0) FROM refunds WHERE invoice_id = i.id) AS cost
   FROM invoices i JOIN tickets t ON t.id = i.ticket_id
   WHERE i.status <> 'void' AND ${localDay('i.created_at')} BETWEEN ? AND ?`;
 function byRepairType(f, t) {
@@ -929,24 +1072,18 @@ function byRepairType(f, t) {
               FROM (${repairRows()}) GROUP BY 1 ORDER BY profit DESC`, f, t);
 }
 function byTechnician(f, t, s) {
-  const basis = s.commission_basis === 'revenue' ? 'revenue' : 'profit';
   return all(`SELECT u.id, u.name AS tech, u.commission_rate,
         (SELECT COUNT(*) FROM tickets x WHERE x.assigned_to = u.id AND x.closed_at IS NOT NULL AND ${localDay('x.closed_at')} BETWEEN ? AND ?) AS closed,
         (SELECT ROUND(COALESCE(SUM(minutes),0)/60.0, 1) FROM ticket_time tt WHERE tt.user_id = u.id AND tt.stopped_at IS NOT NULL AND ${localDay('tt.started_at')} BETWEEN ? AND ?) AS hours,
-        COALESCE(r.jobs,0) AS invoiced_jobs, ROUND(COALESCE(r.revenue,0),2) AS revenue, ROUND(COALESCE(r.profit,0),2) AS profit
+        COALESCE(r.jobs,0) AS invoiced_jobs, ROUND(COALESCE(r.revenue,0),2) AS revenue, ROUND(COALESCE(r.profit,0),2) AS profit,
+        (SELECT ROUND(COALESCE(SUM(amount),0),2) FROM commissions k WHERE k.user_id = u.id AND ${localDay('k.created_at')} BETWEEN ? AND ?) AS commission,
+        (SELECT COUNT(*) FROM tickets w JOIN tickets o ON o.id = w.warranty_of WHERE o.assigned_to = u.id AND ${localDay('w.created_at')} BETWEEN ? AND ?) AS returns
       FROM users u LEFT JOIN (SELECT assigned_to, COUNT(*) AS jobs, SUM(revenue) AS revenue, SUM(revenue - cost) AS profit FROM (${repairRows()}) GROUP BY assigned_to) r ON r.assigned_to = u.id
-      WHERE u.active = 1 ORDER BY revenue DESC, closed DESC`, f, t, f, t, f, t)
-    .map((x) => ({ ...x, commission_basis: basis, commission: money((Math.max(0, x[basis]) * (x.commission_rate || 0)) / 100) }));
+      WHERE u.active = 1 ORDER BY revenue DESC, closed DESC`, f, t, f, t, f, t, f, t, f, t)
+    .map((x) => ({ ...x, commission_basis: s.commission_basis }));
 }
 
-function backup(actor) {
-  const tables = all("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").map((t) => t.name)
-    .filter((n) => !['kv', 'api_keys'].includes(n) && !/^(sqlite|_)/.test(n));
-  audit(actor?.name, 'backup.download');
-  return { app: 'unifixer', exported_at: now(), tables: Object.fromEntries(tables.map((n) => [n, all(`SELECT * FROM "${n}"`).map(({ password_hash, session_version, ...row }) => row)])) };
-}
-
-function dashboard() {
+function dashboard(user = null) {
   const s = getSettings();
   const today = localToday();
   const open = listTickets({ open: true, limit: 1000 });
@@ -955,7 +1092,10 @@ function dashboard() {
     open_tickets: open.length,
     overdue: open.filter((t) => t.overdue).length,
     ready_for_pickup: open.filter((t) => s.ready_statuses.includes(t.status)).length,
-    today_revenue: money(get(`SELECT COALESCE(SUM(total),0) AS v FROM invoices WHERE status <> 'void' AND ${localDay('created_at')} = ?`, today).v),
+    today_revenue: money(get(`SELECT COALESCE(SUM(total),0) AS v FROM invoices WHERE status <> 'void' AND ${localDay('created_at')} = ?`, today).v - get(`SELECT COALESCE(SUM(amount),0) AS v FROM refunds WHERE ${localDay('created_at')} = ?`, today).v),
+    my_commission: user?.id ? M.myCommission(user, today.slice(0, 8) + '01', today) : 0,
+    // Sales of the last seven days, managers only.
+    week: M.isManager(user) ? Array.from({ length: 7 }, (_, i) => addDays(today, i - 6)).map((day) => ({ day, amount: money(get(`SELECT COALESCE((SELECT SUM(total) FROM invoices WHERE status <> 'void' AND ${localDay('created_at')} = ?),0) - COALESCE((SELECT SUM(amount) FROM refunds WHERE ${localDay('created_at')} = ?),0) AS v`, day, day).v) })) : null,
     today_appointments: listAppointments({ from: today, to: today }),
     low_stock: searchItems({ low: true, limit: 50 }),
     by_status: s.ticket_statuses.map((st) => ({ status: st, n: open.filter((t) => t.status === st).length })).filter((x) => x.n),
@@ -963,7 +1103,9 @@ function dashboard() {
   };
 }
 
-module.exports = {
+// Added to, not replaced: money.js already holds a reference to this object.
+Object.assign(module.exports, {
+  nextNumber, syncPaid, localDay, slotMap, warrantyReturn,
   friendlyError, importItems,
   AppError, getSettings, updateSettings, DEFAULT_SETTINGS, audit,
   searchCustomers, getCustomer, saveCustomer, addStoreCredit,
@@ -974,5 +1116,5 @@ module.exports = {
   createInvoice, getInvoice, listInvoices, recordPayment, voidInvoice,
   listPOs, getPO, createPO, setPOStatus, receivePO, partsOrderList,
   listAppointments, bookAppointment, updateAppointment, clock, clockStatus,
-  report, dashboard, backup, localToday, PAY_METHODS, whatsappFor,
-};
+  report, dashboard, localToday, PAY_METHODS, whatsappFor,
+});

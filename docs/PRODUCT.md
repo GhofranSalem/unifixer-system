@@ -13,7 +13,24 @@ What this copy of [OpenRepairPOS](https://github.com/turkert/openrepairpos) (MIT
 - **Search** ignores Arabic spelling variants (أ/إ/ا, ة/ه, ى/ي) and accepts Arabic digits and any phone format.
 - **Safety prompts in the web app:** cancelling a ticket offers to return its parts to stock; delivering without an invoice or with a balance asks first; adding or selling more than the stock asks first. The REST API and MCP do not ask.
 - **Ticket invoice:** discount and payment in one step; the deposit is applied automatically.
-- **Backup:** the owner can download one JSON file with the shop's data, including device passcodes, without password hashes or API keys. There is no restore from that file yet.
+- **Backup:** the owner can download one JSON file with the shop's data, including device passcodes, without password hashes or API keys. Restoring replaces all data in one step; people who can sign in now keep their password, anyone else from the file needs a new one.
+- **Roles:** adds **cashier** (sales, payments, own shift, expenses). Technicians can't sell or take money unless the owner allows it, and never see purchase costs or colleagues' emails and rates. Anyone below manager has a discount limit (default 10%).
+- **Dashboard:** figures run up to their value and open the matching list. It refreshes itself every 30 seconds while open. Managers also see sales of the last seven days. All movement stops for people who turned animation off on their device.
+- **Navigation:** the menu is grouped, and phones get a bottom bar.
+- **Refunds** (manager): goods, an amount, or both. What the customer still owes is cancelled first; only money really received is paid back. An invoice with a refund can't be voided.
+- **Commission** is written when the repair is paid in full, at that day's rate. Default basis: price − parts − 25 per part − 10 per repair (both amounts can be changed). The two amounts are only taken off before the percentage; they are not paid to anyone or booked as an expense. Repairs paid before upgrading to this version have no commission records.
+- **Warranty return:** a new free ticket linked to the first repair, with the same end date. The first technician's commission is taken back (can be switched off). A manager may accept a return after the end date and must write why.
+- **Purchase cost** is the average of the stock on hand and what just arrived.
+- **Change many prices at once** by percentage, with a preview.
+- **Optional screens**, all off until the owner turns them on in Settings:
+  - Accounts and expenses: drawer, wallet, InstaPay and bank balances, expenses, transfers, net profit in reports.
+  - Cashier shifts: blind count, difference recorded, shift report.
+  - Credit sales: only for customers a manager allows, up to a limit. Statement and payment collection work without this switch.
+  - Device places: drawers with numbered places and a map.
+  - Suppliers: what the shop owes each one.
+  - Part compatibility: groups of models that take the same part, entered by the shop, imported from CSV or suggested from its own repairs. Ships with no compatibility data.
+  - Staff pay: salary, commission, advances, bonuses, deductions and what is left, by month.
+  - Requested parts, follow-up after delivery (WhatsApp, sent by a person), dealer prices.
 - **Removed:** Parts4Cells links. The reorder list has no supplier links.
 - **Browser demo** (`npm run demo`): made-up data kept in the visitor's own browser. Not for real use.
 
@@ -114,10 +131,11 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 
 ### Team
 - Unlimited users. Roles:
-  - **tech:** tickets, customers, POS, appointments.
+  - **tech:** tickets, customers, appointments.
+  - **cashier:** adds sales, payments, own shift and expenses.
   - **manager:** adds inventory, purchasing, reports, voids, store credit.
   - **admin:** adds settings, users, API keys, webhooks.
-- Commission % per technician, based on profit or on revenue.
+- Commission % per technician, based on net, profit or revenue.
 - Clock in / clock out.
 
 ### AI assistants (Claude and ChatGPT)

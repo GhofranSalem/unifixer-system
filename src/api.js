@@ -2,17 +2,26 @@
 // Framework-free: takes a standard Request, returns a standard Response — runs on Node.js and Cloudflare.
 const S = require('./services');
 const A = require('./auth');
+const M = require('./money');
+const B = require('./backup');
+const X = require('./shop');
 const { seedDemo } = require('./seed');
 
 const COOKIE = 'orp_session';
-const rank = { tech: 1, manager: 2, admin: 3 };
+const rank = { tech: 1, cashier: 2, manager: 3, admin: 4 };
 const routes = [];
-// access: 'public' | 'tech' | 'manager' | 'admin'
+// access: 'public' | 'tech' | 'sell' (cashier and up, plus technicians if the owner allows it) | 'manager' | 'admin'
 const add = (method, path, access, fn) => {
   const keys = [];
   const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([^/]+)'; }) + '$');
   routes.push({ method, re, keys, access, fn });
 };
+
+const person = (c) => { if (!c.user.id) throw new S.AppError('العملية دي محتاجة شخص مسجّل دخول', 403); return c.user; };
+// Who may buy on credit, and how much, is a manager's decision.
+const customerBody = (c) => { if (M.isManager(c.user)) return c.body; const { credit_allowed, credit_limit, dealer, ...rest } = c.body; return rest; };
+// What the shop paid for things is for managers only.
+const hideCosts = (k, v) => (['cost', 'unit_cost', 'supplier_sku'].includes(k) ? undefined : v);
 
 // ---- public (no login)
 add('GET', '/status', 'public', () => ({ setup_required: A.needsSetup(), setup_code_required: A.needsSetup() && !!process.env.SETUP_CODE, store_name: S.getSettings().store_name }));
@@ -39,27 +48,34 @@ add('GET', '/track/:code', 'public', (c) => S.publicTicket(c.params.code));
 // ---- signed in
 add('GET', '/me', 'tech', (c) => ({ ...c.user, ...(c.user.id ? S.clockStatus(c.user) : {}) }));
 add('POST', '/clock/:action', 'tech', (c) => S.clock(c.user, c.params.action));
-add('GET', '/dashboard', 'tech', () => S.dashboard());
+add('GET', '/dashboard', 'tech', (c) => S.dashboard(c.user));
 
 add('GET', '/settings', 'tech', (c) => { const s = S.getSettings(); if (c.user.role !== 'admin') delete s.webhooks; return s; });
 add('PUT', '/settings', 'admin', (c) => S.updateSettings(c.body));
 add('POST', '/webhooks/test', 'admin', (c) => { S.emit('test', { message: 'Test event from OpenRepairPOS', store: S.getSettings().store_name }); return { ok: true }; });
 
-add('GET', '/users', 'tech', () => A.listUsers());
+add('GET', '/users', 'tech', (c) => (c.user.role === 'admin' ? A.listUsers() : A.listUsers().map(({ id, name, role, active }) => ({ id, name, role, active }))));
 add('POST', '/users', 'admin', (c) => A.saveUser(c.body));
 add('PUT', '/users/:id', 'admin', (c) => { const u = A.saveUser(c.body, c.id); if (c.user.id === c.id) c.login(c.id); return u; });
 add('GET', '/api-keys', 'admin', () => A.listApiKeys());
 add('POST', '/api-keys', 'admin', (c) => A.createApiKey(c.body.name));
 add('DELETE', '/api-keys/:id', 'admin', (c) => A.deleteApiKey(c.id));
 
-add('GET', '/customers', 'tech', (c) => S.searchCustomers(c.query));
-add('POST', '/customers', 'tech', (c) => S.saveCustomer(c.body));
+add('GET', '/customers', 'tech', (c) => S.searchCustomers({ ...c.query, owing: c.query.owing === '1' }));
+add('POST', '/customers', 'tech', (c) => S.saveCustomer(customerBody(c)));
 add('GET', '/customers/:id', 'tech', (c) => S.getCustomer(c.id));
-add('PUT', '/customers/:id', 'tech', (c) => S.saveCustomer(c.body, c.id));
+add('PUT', '/customers/:id', 'tech', (c) => S.saveCustomer(customerBody(c), c.id));
+add('GET', '/customers/:id/statement', 'sell', (c) => M.statement(c.id));
+add('POST', '/customers/:id/collect', 'sell', (c) => M.collectDebt({ ...c.body, customer_id: c.id }, person(c)));
 add('POST', '/customers/:id/store-credit', 'manager', (c) => S.addStoreCredit({ ...c.body, customer_id: c.id }, c.user));
 
 add('GET', '/tickets', 'tech', (c) => S.listTickets({ ...c.query, open: c.query.open === '1', assigned_to: c.query.assigned_to ? Number(c.query.assigned_to) : null, customer_id: c.query.customer_id ? Number(c.query.customer_id) : null }));
-add('POST', '/tickets', 'tech', (c) => S.createTicket(c.body, c.user));
+add('POST', '/tickets', 'tech', (c) => {
+  if (Number(c.body.deposit?.amount) > 0 && !M.canSell(c.user)) throw new S.AppError('استلام الفلوس للكاشير أو المدير', 403);
+  return S.createTicket(c.body, c.user);
+});
+add('GET', '/slots', 'tech', () => S.slotMap());
+add('POST', '/tickets/:id/warranty-return', 'tech', (c) => S.warrantyReturn({ ...c.body, ticket_id: c.id }, c.user));
 add('GET', '/tickets/:id', 'tech', (c) => { const t = S.getTicket(c.params.id); return { ...t, whatsapp: S.whatsappFor(t) }; });
 add('PUT', '/tickets/:id', 'tech', (c) => S.updateTicket(c.id, c.body, c.user));
 add('POST', '/tickets/:id/notes', 'tech', (c) => {
@@ -69,8 +85,8 @@ add('POST', '/tickets/:id/notes', 'tech', (c) => {
 });
 add('POST', '/tickets/:id/items', 'tech', (c) => S.addTicketItem({ ...c.body, ticket_id: c.id }, c.user));
 add('DELETE', '/tickets/:id/items/:line', 'tech', (c) => S.removeTicketItem({ ticket_id: c.id, line_id: Number(c.params.line) }, c.user));
-add('POST', '/tickets/:id/invoice', 'tech', (c) => S.createInvoice({ ...c.body, ticket_id: c.id }, c.user));
-add('POST', '/tickets/:id/deposits', 'tech', (c) => S.addDeposit({ ...c.body, ticket_id: c.id }, c.user));
+add('POST', '/tickets/:id/invoice', 'sell', (c) => S.createInvoice({ ...c.body, ticket_id: c.id }, c.user));
+add('POST', '/tickets/:id/deposits', 'sell', (c) => S.addDeposit({ ...c.body, ticket_id: c.id }, c.user));
 add('DELETE', '/tickets/:id/deposits/:dep', 'manager', (c) => S.removeDeposit({ ticket_id: c.id, deposit_id: Number(c.params.dep) }, c.user));
 add('POST', '/tickets/:id/timer/:action', 'tech', (c) => S.ticketTimer({ ticket_id: c.id, action: c.params.action }, c.user));
 add('POST', '/tickets/:id/time', 'tech', (c) => S.addManualTime({ ...c.body, ticket_id: c.id }, c.user));
@@ -92,10 +108,44 @@ add('DELETE', '/prices/:id', 'manager', (c) => S.deletePrice(c.id));
 add('GET', '/quote', 'tech', (c) => S.quoteRepair(c.query));
 
 add('GET', '/invoices', 'tech', (c) => S.listInvoices(c.query));
-add('POST', '/invoices', 'tech', (c) => S.createInvoice(c.body, c.user));
+add('POST', '/invoices', 'sell', (c) => S.createInvoice(c.body, c.user));
 add('GET', '/invoices/:id', 'tech', (c) => S.getInvoice(c.params.id));
-add('POST', '/invoices/:id/payments', 'tech', (c) => S.recordPayment({ ...c.body, invoice_id: c.id }, c.user));
+add('POST', '/invoices/:id/payments', 'sell', (c) => S.recordPayment({ ...c.body, invoice_id: c.id }, c.user));
 add('POST', '/invoices/:id/void', 'manager', (c) => S.voidInvoice(c.id, c.user));
+add('POST', '/invoices/:id/refunds', 'manager', (c) => M.refundInvoice({ ...c.body, invoice_id: c.id }, person(c)));
+
+// ---- the shop's money. Entries need a signed-in person, so a drawer difference always has a name on it.
+add('GET', '/treasury', 'sell', (c) => M.treasury(c.user));
+add('GET', '/treasury/moves', 'manager', (c) => M.cashMoves(c.query));
+add('POST', '/treasury/entries', 'sell', (c) => M.addCashEntry(c.body, person(c)));
+add('POST', '/treasury/transfers', 'manager', (c) => M.transferCash(c.body, person(c)));
+add('POST', '/treasury/moves/:id/reverse', 'manager', (c) => M.reverseMove({ id: c.id, reason: c.body.reason }, person(c)));
+// ---- optional extras
+add('GET', '/suppliers', 'manager', () => X.suppliers());
+add('POST', '/suppliers', 'manager', (c) => X.saveSupplier(c.body));
+add('GET', '/suppliers/:id', 'manager', (c) => X.supplier(c.id));
+add('PUT', '/suppliers/:id', 'manager', (c) => X.saveSupplier(c.body, c.id));
+add('POST', '/suppliers/:id/moves', 'manager', (c) => X.supplierMove({ ...c.body, supplier_id: c.id }, person(c)));
+add('GET', '/fits', 'tech', (c) => X.findFits(c.query));
+add('GET', '/fits/suggestions', 'manager', () => X.suggestFits());
+add('POST', '/fits', 'manager', (c) => X.saveFit(c.body));
+add('POST', '/fits/import', 'manager', (c) => X.importFits(c.body));
+add('PUT', '/fits/:id', 'manager', (c) => X.saveFit(c.body, c.id));
+add('DELETE', '/fits/:id', 'manager', (c) => X.deleteFit(c.id));
+add('GET', '/payroll', 'admin', (c) => X.payroll(c.query));
+add('PUT', '/payroll/:id/salary', 'admin', (c) => X.setSalary({ salary: c.body.salary, user_id: c.id }, person(c)));
+add('POST', '/payroll/:id/moves', 'admin', (c) => X.payrollMove({ ...c.body, user_id: c.id }, person(c)));
+add('GET', '/wanted', 'tech', (c) => X.wanted({ all: c.query.all === '1' }));
+add('POST', '/wanted', 'tech', (c) => X.saveWanted(c.body, null, c.user));
+add('PUT', '/wanted/:id', 'tech', (c) => X.saveWanted(c.body, c.id, c.user));
+add('GET', '/followups', 'tech', () => X.followups());
+add('POST', '/followups/:id', 'tech', (c) => X.followedUp(c.id));
+add('POST', '/reprice', 'manager', (c) => X.reprice(c.body, c.user));
+add('POST', '/accounts', 'admin', (c) => M.saveAccount(c.body, null, c.user));
+add('PUT', '/accounts/:id', 'admin', (c) => M.saveAccount(c.body, c.id, c.user));
+add('POST', '/shifts', 'sell', (c) => M.openShift(c.body, person(c)));
+add('GET', '/shifts/:id', 'sell', (c) => M.getShift(c.id, c.user));
+add('POST', '/shifts/:id/close', 'sell', (c) => M.closeShift({ ...c.body, id: c.id }, person(c)));
 
 add('GET', '/purchase-orders', 'manager', () => S.listPOs());
 add('POST', '/purchase-orders', 'manager', (c) => S.createPO(c.body));
@@ -109,7 +159,8 @@ add('POST', '/appointments', 'tech', (c) => S.bookAppointment(c.body, c.user));
 add('PUT', '/appointments/:id', 'tech', (c) => S.updateAppointment(c.id, c.body));
 
 // Everything the shop entered, for safe keeping. Never password hashes, API keys or internal secrets.
-add('GET', '/backup', 'admin', (c) => S.backup(c.user));
+add('GET', '/backup', 'admin', (c) => B.backup(c.user));
+add('POST', '/restore', 'admin', (c) => { const r = B.restore(c.body, c.user); c.login(r.user_id); return r; });
 
 add('GET', '/reports', 'manager', (c) => S.report(c.query));
 
@@ -147,7 +198,7 @@ async function handleApi(request, path, ip = '') {
   try {
     if (!['GET', 'HEAD'].includes(request.method)) {
       const text = await request.text();
-      if (text.length > 5e6) throw new S.AppError('حجم الطلب كبير', 413);
+      if (text.length > (path === '/restore' ? 50e6 : 5e6)) throw new S.AppError('حجم الطلب كبير', 413);
       if (text) { try { c.body = JSON.parse(text); } catch { throw new S.AppError('البيانات المبعوتة مش سليمة'); } }
     }
     if (route.access !== 'public') {
@@ -156,11 +207,12 @@ async function handleApi(request, path, ip = '') {
       let cookie = ''; try { cookie = decodeURIComponent(cookieOf(request, COOKIE) || ''); } catch {}
       c.user = bearer ? A.checkApiKey(auth.slice(7).trim()) : A.readSession(cookie);
       if (!c.user) return json({ error: 'لازم تسجّل دخول' }, 401);
-      if (rank[c.user.role] < rank[route.access]) return json({ error: `محتاج صلاحية ${{ manager: 'مدير', admin: 'صاحب المحل' }[route.access] || 'فني'}` }, 403);
+      if (route.access === 'sell' ? !M.canSell(c.user) : rank[c.user.role] < rank[route.access]) return json({ error: `محتاج صلاحية ${{ sell: 'كاشير', manager: 'مدير', admin: 'صاحب المحل' }[route.access] || 'فني'}` }, 403);
       // Cookie-authenticated writes must come from our own pages (CSRF protection).
       if (!bearer && request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'الطلب جاي من موقع تاني واتمنع' }, 403);
     } else if (request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'الطلب جاي من موقع تاني واتمنع' }, 403);
-    return json(await route.fn(c), 200, headers);
+    const out = await route.fn(c);
+    return json(c.user && !M.isManager(c.user) ? JSON.parse(JSON.stringify(out ?? null, hideCosts)) : out, 200, headers);
   } catch (e) {
     const f = S.friendlyError(e);
     if (!f) { console.error(e); return json({ error: 'حصل خطأ في السيرفر' }, 500); }

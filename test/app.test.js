@@ -104,6 +104,8 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.equal((await call('GET', `/api/tickets/${tk2.id}`)).body.deposit_total, 20);
     const inv2 = (await call('POST', `/api/tickets/${tk2.id}/invoice`)).body;
     assert.equal(inv2.paid, 20);
+    assert.equal((await call('GET', '/api/reports')).body.by_technician.find((x) => x.id === me.id).commission, 0); // not before it is paid in full
+    await call('POST', `/api/invoices/${inv2.id}/payments`, { method: 'cash' });
     await call('PUT', `/api/tickets/${tk2.id}`, { status: 'اتسلّم' });
     const rep = (await call('GET', '/api/reports')).body;
     const bt = rep.by_repair_type.find((x) => x.repair_type === 'Battery replacement');
