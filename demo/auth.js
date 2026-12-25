@@ -22,5 +22,5 @@ module.exports = {
   endSessions: () => { signedIn = false; },
   login: owner, needsSetup: () => false, saveUser,
   listUsers: () => all('SELECT id, name, email, role, active, commission_rate, created_at FROM users ORDER BY id'),
-  createApiKey: off, listApiKeys: () => [], deleteApiKey: off, checkApiKey: () => null, ROLES: ['admin', 'manager', 'tech'],
+  createApiKey: off, listApiKeys: () => [], deleteApiKey: off, checkApiKey: () => null, ROLES: ['admin', 'manager', 'cashier', 'tech'],
 };

@@ -250,3 +250,8 @@ label { font-size: 13px; }
 .slip .stamp { background: #000; color: #fff; text-align: center; font-weight: 700; padding: 6px; margin: 8px 0; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 .slip p { margin: 6px 0; } .slip .fine { font-size: 10px; }
 .doc .word { width: 170px; display: block; margin-bottom: 8px; }
+
+/* where devices are kept */
+.slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-top: 10px; }
+.slot { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; padding: 12px; border: 1px dashed var(--field-line); text-decoration: none; }
+.slot.full { border: 1px solid var(--line); border-inline-start: 4px solid var(--cyan); background: var(--soft); }

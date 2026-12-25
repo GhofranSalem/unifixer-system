@@ -11,7 +11,7 @@ function secret() {
   if (!SECRET) { SECRET = crypto.randomBytes(32).toString('hex'); kvSet('session_secret', SECRET); }
   return SECRET;
 }
-const ROLES = ['admin', 'manager', 'tech'];
+const ROLES = ['admin', 'manager', 'cashier', 'tech'];
 const SESSION_DAYS = 14;
 
 // PBKDF2-SHA256. Iterations are stored with each hash so they can be raised later without breaking logins.

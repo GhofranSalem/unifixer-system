@@ -1,7 +1,12 @@
 // Sample data so a new shop can try every screen. Used by `npm run seed` and the setup wizard.
 const S = require('./services');
+const M = require('./money');
 
 function seedDemo(admin, tech = null) {
+  // Every optional screen is on, so there is something to try; a real shop starts with them off.
+  S.updateSettings({ features: { treasury: true, shifts: false, credit: true, slots: true } });
+  const [drawer] = M.treasury(admin).accounts;
+  M.saveAccount({ opening: 2000 }, drawer.id, admin);
   // Prices, people and suppliers below are made up.
   const items = [
     ['باغة Samsung A54', 'باغات', 'part', 180, 6, 3, 'مورد تجريبي'],
@@ -33,23 +38,26 @@ function seedDemo(admin, tech = null) {
     S.createTicket({ customer_id: c.id, device_type: 'موبايل', brand, model, issue, repair_type, estimate, due_date: d(due), ...extra }, admin);
   const move = (t, i) => S.setTicketStatus({ ticket_id: t.id, status: st[i], notify_customer: false }, admin);
 
-  const t1 = ticket(c1, 'Samsung', 'Galaxy A54', 'الباغة مكسورة والصورة واللمس شغالين', 'تغيير باغة', 700, 0, { serial: '356789101112131', assigned_to: tech?.id || admin.id, deposit: { amount: 200, method: 'vodafone_cash' } });
+  const t1 = ticket(c1, 'Samsung', 'Galaxy A54', 'الباغة مكسورة والصورة واللمس شغالين', 'تغيير باغة', 700, 0, { place: 'A1-1', serial: '356789101112131', assigned_to: tech?.id || admin.id, deposit: { amount: 200, method: 'vodafone_cash' } });
   S.addTicketItem({ ticket_id: t1.id, item_id: items[0].id }, admin);
   S.addTicketItem({ ticket_id: t1.id, description: 'مصنعية تغيير باغة', unit_price: 250 }, admin);
   S.addNote({ ticket_id: t1.id, type: 'diagnostic', body: 'غيّرنا الباغة والشاشة الأصلية زي ما هي.' }, admin);
   move(t1, 5);
-  const t2 = ticket(c2, 'Apple', 'iPhone 13', 'وقع والشاشة سودا', 'تغيير شاشة', 4700, -1);
+  const t2 = ticket(c2, 'Apple', 'iPhone 13', 'وقع والشاشة سودا', 'تغيير شاشة', 4700, -1, { place: 'A0' });
   S.addNote({ ticket_id: t2.id, type: 'diagnostic', body: 'الشاشة تالفة والبوردة سليمة. مستنيين الشاشة الجديدة.' }, admin);
   move(t2, 3);
-  move(ticket(c3, 'Oppo', 'Reno 8', 'وقع في المياه ومش بيفتح', 'أضرار مياه', 0, 2), 1);
+  move(ticket(c3, 'Oppo', 'Reno 8', 'وقع في المياه ومش بيفتح', 'أضرار مياه', 0, 2, { place: 'B0' }), 1);
   ticket(c4, 'Samsung', 'Galaxy S23', 'البطارية بتخلص بسرعة', 'تغيير بطارية', 1300, 1);
-  const t5 = ticket(c4, 'Xiaomi', 'Redmi Note 12', 'مش بيشحن', 'سوكت شحن', 350, 0);
+  const t5 = ticket(c4, 'Xiaomi', 'Redmi Note 12', 'مش بيشحن', 'سوكت شحن', 350, 0, { assigned_to: tech?.id || admin.id });
   S.addTicketItem({ ticket_id: t5.id, item_id: items[4].id }, admin);
   S.addTicketItem({ ticket_id: t5.id, description: 'مصنعية تغيير سوكت', unit_price: 200 }, admin);
   move(t5, 5);
   S.recordPayment({ invoice_id: S.createInvoice({ ticket_id: t5.id }, admin).id, method: 'instapay' }, admin);
   move(t5, 6);
   S.createInvoice({ customer_id: c1.id, lines: [{ item_id: items[5].id, qty: 1 }, { item_id: items[6].id, qty: 2 }], payments: [{ method: 'cash' }] }, admin);
+  S.saveCustomer({ first_name: 'هبة', last_name: 'مصطفى', phone: '01000000004', credit_allowed: true, credit_limit: 1000 }, c4.id);
+  S.createInvoice({ customer_id: c4.id, lines: [{ item_id: items[5].id, qty: 2 }] }, admin);
+  M.addCashEntry({ account_id: drawer.id, amount: 150, category: 'مواصلات وشحن', note: 'توصيل قطع' }, admin);
   S.bookAppointment({ name: 'سارة', phone: '01000000005', starts_at: `${d(0)}T18:00`, title: 'كشف على iPad' }, admin);
 }
 
