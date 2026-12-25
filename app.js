@@ -156,12 +156,22 @@ function renderLogin(name) {
 }
 
 // ------------------------------------------------------------------ router & layout
-const NAV = [
-  ['#/', 'الرئيسية', 'tech'], ['#/tickets', 'أوامر الصيانة', 'tech'], ['#/pos', 'البيع', 'sell'], ['#/customers', 'العملاء', 'tech'],
-  ['#/invoices', 'الفواتير', 'tech'], ['#/treasury', 'الخزنة', 'sell', 'treasury'], ['#/slots', 'أماكن الأجهزة', 'tech', 'slots'], ['#/fits', 'توافق القطع', 'tech', 'fits'], ['#/wanted', 'طلبات العملاء', 'tech', 'wanted'], ['#/followups', 'متابعة العملاء', 'tech', 'followup'],
-  ['#/appointments', 'المواعيد', 'tech'], ['#/inventory', 'المخزون', 'tech'],
-  ['#/prices', 'أسعار الصيانة', 'tech'], ['#/purchase-orders', 'المشتريات', 'manager'], ['#/suppliers', 'الموردين', 'manager', 'suppliers'], ['#/payroll', 'المرتبات', 'admin', 'payroll'], ['#/reports', 'التقارير', 'manager'], ['#/settings', 'الإعدادات', 'admin'],
+// [group, [link, label, who, optional screen]…]. Groups keep a long menu readable.
+const NAV_GROUPS = [
+  ['', [['#/', 'الرئيسية', 'tech']]],
+  ['الصيانة', [['#/tickets', 'أوامر الصيانة', 'tech'], ['#/slots', 'أماكن الأجهزة', 'tech', 'slots'], ['#/appointments', 'المواعيد', 'tech'], ['#/prices', 'أسعار الصيانة', 'tech'], ['#/fits', 'توافق القطع', 'tech', 'fits']]],
+  ['البيع والعملاء', [['#/pos', 'البيع', 'sell'], ['#/invoices', 'الفواتير', 'tech'], ['#/treasury', 'الخزنة', 'sell', 'treasury'], ['#/customers', 'العملاء', 'tech'], ['#/wanted', 'طلبات العملاء', 'tech', 'wanted'], ['#/followups', 'متابعة العملاء', 'tech', 'followup']]],
+  ['المخزن', [['#/inventory', 'المخزون', 'tech'], ['#/purchase-orders', 'المشتريات', 'manager'], ['#/suppliers', 'الموردين', 'manager', 'suppliers']]],
+  ['الإدارة', [['#/reports', 'التقارير', 'manager'], ['#/payroll', 'المرتبات', 'admin', 'payroll'], ['#/settings', 'الإعدادات', 'admin']]],
 ];
+const allowed = (n) => isRole(n[2]) && (!n[3] || has(n[3]));
+const ICONS = {
+  '#/': 'M4 11 12 4l8 7v9h-5v-6H9v6H4z', '#/tickets': 'M7 3h10v18H7zM10.5 18h3', '#/slots': 'M4 5h16v14H4zM4 12h16M10 8.5h4M10 15.5h4', '#/appointments': 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', '#/prices': 'M4 4h8l8 8-8 8-8-8zM8 8h.01',
+  '#/fits': 'M4 4h7v7H4zM13 13h7v7h-7zM15 4h5v5M9 20H4v-5', '#/pos': 'M3 4h3l2 11h10l2-8H7M9 20h.01M17 20h.01', '#/invoices': 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', '#/treasury': 'M3 7h18v12H3zM3 11h18M16 15h2', '#/customers': 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 21c0-4 4-6 8-6s8 2 8 6',
+  '#/wanted': 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14M16 16l5 5', '#/followups': 'M4 5h16v11H10l-5 4v-4H4z', '#/inventory': 'M4 8l8-4 8 4v9l-8 4-8-4zM4 8l8 4 8-4M12 12v9', '#/purchase-orders': 'M3 6h11v11H3zM14 10h4l3 3v4h-7M7 20h.01M17 20h.01', '#/suppliers': 'M4 21V9l6 4V9l6 4V4h4v17z',
+  '#/reports': 'M5 20v-8M12 20V4M19 20v-11', '#/payroll': 'M3 6h18v12H3zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6', '#/settings': 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', '#/tickets/new': 'M12 5v14M5 12h14',
+};
+const icon = (h) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[h]}"/></svg>`;
 const ROUTES = [
   [/^\/$/, pageDashboard], [/^\/tickets$/, pageTickets], [/^\/tickets\/new$/, pageNewTicket], [/^\/tickets\/(\d+)$/, pageTicket],
   [/^\/customers$/, pageCustomers], [/^\/customers\/(\d+)$/, pageCustomer], [/^\/inventory$/, pageInventory], [/^\/inventory\/(\d+)$/, pageItem],
@@ -176,11 +186,12 @@ function shell() {
   if ($('#main')) return $('#main');
   $('#app').innerHTML = `<div class="shell">
     <aside class="side" id="side"><a class="logo" href="#/"><img src="brand/unifixer-word-dark.svg" alt="Unifixer"></a>
-      <nav>${NAV.filter((n) => isRole(n[2]) && (!n[3] || has(n[3]))).map(([h, l]) => `<a href="${h}">${l}</a>`).join('')}</nav>
+      <nav aria-label="القايمة">${NAV_GROUPS.map(([g, list]) => [g, list.filter(allowed)]).filter(([, list]) => list.length).map(([g, list]) => (g ? `<div class="nav-h">${g}</div>` : '') + list.map(([h, l]) => `<a href="${h}">${icon(h)}${l}</a>`).join('')).join('')}</nav>
       <div class="foot"><div><b>${esc(ME.name)}</b> · ${esc(nameOf(ME.role))}</div>
         <div class="row" style="margin-top:6px"><button class="btn sm" id="clock">${ME.clocked_in ? 'انصراف' : 'حضور'}</button><a href="#" id="logout">خروج</a></div>
         <div style="margin-top:10px"><a href="https://openrepairpos.com" target="_blank" rel="noopener">مبني على OpenRepairPOS</a></div></div>
-    </aside><main id="main"></main></div>`;
+    </aside><main id="main"></main>
+    <nav class="tabbar" aria-label="تنقل سريع">${[['#/', 'الرئيسية'], ['#/tickets', 'الأوامر'], ['#/tickets/new', 'استلام'], isRole('sell') ? ['#/pos', 'البيع'] : ['#/inventory', 'المخزون'], ['#/customers', 'العملاء']].map(([h, l]) => `<a href="${h}"${h.endsWith('new') ? ' class="hot"' : ''}>${icon(h)}<span>${l}</span></a>`).join('')}</nav></div>`;
   drawTimerBadge();
   $('#logout').onclick = act(async () => { await POST('/logout'); ME = null; boot(); });
   $('#clock').onclick = act(async (e) => { const r = await POST('/clock/' + (ME.clocked_in ? 'out' : 'in')); ME.clocked_in = r.clocked_in; $('#clock').textContent = r.clocked_in ? 'انصراف' : 'حضور'; toast(r.clocked_in ? 'اتسجّل الحضور' : 'اتسجّل الانصراف'); });
@@ -199,13 +210,17 @@ async function route() {
   const need = [[/^\/(settings|payroll)/, 'admin'], [/^\/suppliers/, 'manager'], [/^\/reports/, 'manager'], [/^\/purchase-orders/, 'manager'], [/^\/(pos|treasury|shifts)/, 'sell'], [/statement$/, 'sell']].find(([re]) => re.test(path))?.[1];
   const main = shell();
   $('#side').classList.remove('open');
-  $$('.side nav a').forEach((a) => a.classList.toggle('on', a.getAttribute('href') === '#' + (path.match(/^\/[\w-]*/)?.[0] || '/')));
+  clearInterval(route.live); clearTimeout(route.wait);
+  $$('.side nav a, .tabbar a').forEach((a) => { const h = a.getAttribute('href'); const on = h === '#' + (a.closest('.tabbar') && path === '/tickets/new' ? path : path.match(/^\/[\w-]*/)?.[0] || '/'); a.classList.toggle('on', on); on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); });
+  $('.side nav a.on')?.scrollIntoView({ block: 'nearest' });
   if (need && !isRole(need)) { main.innerHTML = pageTop('مفيش صلاحية') + `<div class="card empty">الصفحة دي محتاجة صلاحية ${need === 'sell' ? 'كاشير' : nameOf(need)}. كلّم صاحب المحل لو محتاجها.</div>`; return; }
   for (const [re, fn] of ROUTES) {
     const m = path.match(re);
     if (m) {
-      main.innerHTML = '<div class="muted">بيحمّل…</div>';
-      try { await fn(main, ...m.slice(1)); } catch (e) { if (e.message !== 'Signed out') main.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; }
+      // Grey blocks only if the page is slow, so quick pages don't flash.
+      main.innerHTML = ''; main.classList.remove('enter');
+      route.wait = setTimeout(() => { if (!main.innerHTML) main.innerHTML = '<div class="skel" role="status" aria-label="بيحمّل"><i></i><i></i><i></i><i></i></div>'; }, 200);
+      try { await fn(main, ...m.slice(1)); clearTimeout(route.wait); window.scrollTo(0, 0); main.classList.add('enter'); setTimeout(() => main.classList.remove('enter'), 900); countUp(main); } catch (e) { if (e.message !== 'Signed out') main.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; }
       return;
     }
   }
@@ -213,25 +228,62 @@ async function route() {
 }
 const pageTop = (title, actions = '') => `<div class="top"><div class="row"><button class="btn sm menu-btn" data-action="menu" aria-label="القايمة">☰</button><h1>${title}</h1></div><div class="actions">${actions}</div></div>`;
 
+// ------------------------------------------------------------------ motion
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const lastShown = new Map(); // figure → value on screen before, so a change runs from the old number to the new one
+// Runs headline figures up to their value. The real number is in the page first; if animation is off or fails, it simply stays.
+function countUp(root) {
+  $$('.stat .n', root).forEach((box) => {
+    const node = [...box.childNodes].find((n) => n.nodeType === 3 && /\d/.test(n.data)); const label = box.parentElement.textContent.replace(/[\d,.]/g, '');
+    const m = node?.data.match(/^([^\d]*)([\d,]+)([^\d,]*)$/); if (!m) return;
+    const to = Number(m[2].replace(/,/g, '')); const key = location.hash + label; const from = lastShown.get(key) ?? 0;
+    lastShown.set(key, to);
+    if (from === to || calm()) return;
+    if (from) { box.classList.add('changed'); setTimeout(() => box.classList.remove('changed'), 1400); }
+    const start = performance.now(); const time = Math.min(1100, 450 + Math.abs(to - from) * 12); const full = node.data;
+    const step = (t) => { const k = Math.min(1, Math.max(0, (t - start) / time)); node.data = k === 1 ? full : m[1] + Math.round(from + (to - from) * (1 - (1 - k) ** 3)).toLocaleString('en') + m[3]; if (k < 1 && node.isConnected) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  });
+}
+const daysText = (n) => (n === 1 ? 'يوم' : n === 2 ? 'يومين' : n <= 10 ? `${n} أيام` : `${n} يوم`);
+const lateText = (due) => { const n = Math.round((Date.parse(today()) - Date.parse(due)) / 864e5); return n > 0 ? `متأخر ${daysText(n)}` : d(due); };
+const hashQuery = () => new URLSearchParams(location.hash.split('?')[1] || '');
+
 // ------------------------------------------------------------------ dashboard
 async function pageDashboard(el) {
-  const x = await GET('/dashboard');
-  el.innerHTML = pageTop('الرئيسية', `<a class="btn primary" href="#/tickets/new">+ استلام جهاز</a>${isRole('sell') ? '<a class="btn" href="#/pos">بيع جديد</a>' : ''}`) + `
+  let x = await GET('/dashboard');
+  drawDashboard(el, x);
+  // Stays current while it is open: another person's sale or status change moves the numbers here too.
+  route.live = setInterval(async () => {
+    if (document.hidden || !$('#modal').hidden || el.contains(document.activeElement)) return;
+    try { const y = await api('GET', '/dashboard'); if (!$('.band', el) || JSON.stringify(y) === JSON.stringify(x)) return; x = y; drawDashboard(el, x); countUp(el); } catch { /* offline for a moment: keep the last figures */ }
+  }, 30000);
+}
+function weekChart(week) {
+  const top = Math.max(...week.map((w) => w.amount), 0); const total = week.reduce((a, w) => a + w.amount, 0);
+  const name = (day, o) => new Date(day + 'T12:00').toLocaleDateString(LOC, o);
+  return `<div class="card"><div class="row" style="justify-content:space-between"><h2>مبيعات آخر 7 أيام</h2><b>${money(total)}</b></div>
+    ${top > 0 ? `<div class="week" role="list">${week.map((w, i) => { const now = i === week.length - 1; return `<div class="day ${now ? 'now' : ''}" role="listitem" tabindex="0" aria-label="${esc(name(w.day, { weekday: 'long' }))}: ${esc(money(w.amount))}"><span class="tip">${money(w.amount)}</span><div class="col"><i style="height:${Math.max(w.amount > 0 ? 3 : 0, (Math.max(0, w.amount) / top) * 100)}%;animation-delay:${i * 60}ms"></i></div><span class="small">${now ? 'النهارده' : esc(name(w.day, { weekday: 'long' }))}</span></div>`; }).join('')}</div>` : '<div class="muted">مفيش مبيعات في آخر 7 أيام.</div>'}</div>`;
+}
+function drawDashboard(el, x) {
+  const most = Math.max(1, ...x.by_status.map((s) => s.n)); const hour = new Date().getHours();
+  el.innerHTML = pageTop(`${hour < 12 ? 'صباح الخير' : 'مساء الخير'} <span class="date">${new Date().toLocaleDateString(LOC, { weekday: 'long', day: 'numeric', month: 'long' })}</span>`, `<a class="btn primary" href="#/tickets/new">+ استلام جهاز</a>${isRole('sell') ? '<a class="btn" href="#/pos">بيع جديد</a>' : ''}`) + `
   <div class="band">
-    <div class="card stat"><div class="n">${x.open_tickets}</div><div class="l">أجهزة في المحل</div></div>
-    <div class="card stat ${x.overdue ? 'alert' : ''}"><div class="n">${x.overdue}</div><div class="l">متأخر</div></div>
-    <div class="card stat"><div class="n">${x.ready_for_pickup}</div><div class="l">جاهز للاستلام</div></div>
-    <div class="card stat"><div class="n">${bigMoney(x.today_revenue)}</div><div class="l">مبيعات النهارده</div></div>
+    <a class="card stat" href="#/tickets"><div class="n">${x.open_tickets}</div><div class="l">أجهزة في المحل</div></a>
+    <a class="card stat ${x.overdue ? 'alert' : ''}" href="#/tickets?late=1"><div class="n">${x.overdue}</div><div class="l">متأخر</div></a>
+    <a class="card stat" href="#/tickets?status=${encodeURIComponent(S.ready_statuses[0] || '')}"><div class="n">${x.ready_for_pickup}</div><div class="l">جاهز للاستلام</div></a>
+    <a class="card stat" href="#/invoices?from=${x.today}&to=${x.today}"><div class="n">${bigMoney(x.today_revenue)}</div><div class="l">مبيعات النهارده</div></a>
   </div>
+  <div class="grid ${x.week ? 'g2' : ''} dash" style="margin-top:14px">${x.week ? weekChart(x.week) : ''}
+    <div class="card"><h2>الأجهزة ماشية فين</h2>${x.by_status.map((s, i) => `<a class="stage" href="#/tickets?status=${encodeURIComponent(s.status)}"><span>${esc(s.status)}</span><span class="track"><i class="${S.ready_statuses.includes(s.status) ? 'ready' : ''}" style="width:${(s.n / most) * 100}%;animation-delay:${i * 70}ms"></i></span><b>${s.n}</b></a>`).join('') || '<div class="muted">مفيش أجهزة مفتوحة.</div>'}</div></div>
   <div class="split" style="margin-top:14px">
     <div class="card"><h2>الأجهزة المفتوحة</h2>${ticketTable(x.recent)}<div style="margin-top:8px"><a href="#/tickets">كل أوامر الصيانة ←</a></div></div>
     <div class="grid">
       ${x.my_commission ? `<div class="card stat"><div class="n">${bigMoney(x.my_commission)}</div><div class="l">عمولتك الشهر ده</div></div>` : ''}
       <div class="card"><h2>مواعيد النهارده</h2>${x.today_appointments.length ? x.today_appointments.map((a) => `<div class="note"><b>${esc(a.starts_at.slice(11, 16))}</b> ${esc(a.title)}<div class="small muted">${esc(a.customer_name || '')} ${ltr(a.customer_phone || '')}</div></div>`).join('') : '<div class="muted">مفيش مواعيد.</div>'}</div>
       <div class="card"><h2>قرب يخلص (${x.low_stock.length})</h2>
-        ${x.low_stock.slice(0, 6).map((i) => `<div class="row" style="justify-content:space-between"><span>${esc(i.name)}</span><span class="pill bad">باقي &lrm;${i.stock}</span></div>`).join('') || '<div class="muted">المخزون تمام.</div>'}
+        ${x.low_stock.slice(0, 6).map((i) => `<div class="row" style="justify-content:space-between;margin:6px 0"><span>${esc(i.name)}</span><span class="pill bad">باقي &lrm;${i.stock}</span></div>`).join('') || '<div class="muted">المخزون تمام.</div>'}
         ${x.low_stock.length && isRole('manager') ? `<div style="margin-top:10px"><a class="btn sm primary" href="#/purchase-orders">اطلب النواقص</a></div>` : ''}</div>
-      <div class="card"><h2>حسب الحالة</h2>${x.by_status.map((s) => `<div class="row" style="justify-content:space-between;margin:4px 0">${statusPill(s.status)}<b>${s.n}</b></div>`).join('') || '<div class="muted">مفيش أجهزة مفتوحة.</div>'}</div>
     </div>
   </div>`;
   bindRows(el);
@@ -241,7 +293,7 @@ function ticketTable(rows) {
   return `<div class="table-wrap"><table class="tickets"><tr><th>الأمر</th><th>العميل</th><th>الجهاز</th><th>الحالة</th><th>التسليم</th><th>الفني</th></tr>
     ${rows.map((t) => `<tr class="click ${t.overdue ? 'overdue' : ''}" data-href="#/tickets/${t.id}"><td class="mono">${esc(t.number)}</td><td>${esc(t.customer_name)}<div class="small muted">${ltr(t.customer_phone)}</div></td>
       <td>${esc([t.brand, t.model].join(' ').trim() || t.device_type)}${t.warranty_of ? ' <span class="pill warn">راجع ضمان</span>' : ''}<div class="small muted">${esc((t.issue || '').slice(0, 60))}${t.place ? ` · مكانه ${ltr(t.place)}` : ''}</div></td><td>${statusPill(t.status)}</td>
-      <td>${t.overdue ? `<span class="pill bad">${d(t.due_date)}</span>` : d(t.due_date)}</td><td>${esc(t.assigned_name || '')}</td></tr>`).join('')}</table></div>`;
+      <td>${t.overdue ? `<span class="pill bad">${lateText(t.due_date)}</span>` : d(t.due_date)}</td><td>${esc(t.assigned_name || '')}</td></tr>`).join('')}</table></div>`;
 }
 const bindRows = (el) => $$('tr[data-href]', el).forEach((tr) => {
   tr.tabIndex = 0; tr.onclick = () => (location.hash = tr.dataset.href);
@@ -272,20 +324,20 @@ async function changeStatus(id, status) {
 // ------------------------------------------------------------------ tickets
 async function pageTickets(el) {
   const view = localStorage.getItem('orp_ticket_view') || 'list';
-  const users = await GET('/users');
+  const users = await GET('/users'); const q0 = hashQuery();
   el.innerHTML = pageTop('أوامر الصيانة', `<a class="btn primary" href="#/tickets/new">+ استلام جهاز</a>`) + `
     <div class="card" style="margin-bottom:14px"><form class="row" id="flt">
       <input class="grow" name="q" aria-label="بحث" placeholder="ابحث برقم الأمر أو العميل أو الموبايل أو IMEI…" autofocus>
-      ${sel('status', [['', 'كل الحالات'], ...S.ticket_statuses], '', 'الحالة')}
+      ${sel('status', [['', 'كل الحالات'], ...S.ticket_statuses], q0.get('status') || '', 'الحالة')}
       ${sel('assigned_to', [['', 'كل الفنيين'], ...users.map((u) => [u.id, u.name])], '', 'الفني')}
-      <label class="check"><input type="checkbox" name="open" checked> المفتوح بس</label>
+      <label class="check"><input type="checkbox" name="open" checked> المفتوح بس</label><label class="check"><input type="checkbox" name="late" ${q0.get('late') ? 'checked' : ''}> المتأخر بس</label>
       <span class="row"><button type="button" class="btn sm ${view === 'list' ? 'primary' : ''}" data-v="list">قايمة</button><button type="button" class="btn sm ${view === 'kanban' ? 'primary' : ''}" data-v="kanban">لوحة</button></span>
     </form></div><div id="res"></div>`;
   const load = async () => {
     const f = form($('#flt'));
     const qs = new URLSearchParams({ q: f.q, status: f.status, open: f.open ? '1' : '' });
     if (f.assigned_to) qs.set('assigned_to', f.assigned_to);
-    const rows = await GET('/tickets?' + qs);
+    const rows = (await GET('/tickets?' + qs)).filter((r) => !f.late || r.overdue);
     const v = localStorage.getItem('orp_ticket_view') || 'list';
     $('#res').innerHTML = v === 'kanban' ? kanban(rows) : `<div class="card">${ticketTable(rows)}</div>`;
     bindRows(el);
@@ -569,8 +621,8 @@ async function pageInventory(el) {
   const load = async () => {
     const qs = new URLSearchParams({ q: $('#q').value, kind: $('[name=kind]', el).value, low: $('#low').checked ? '1' : '' });
     const rows = await GET('/items?' + qs);
-    $('#res').innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>الصنف</th><th>التصنيف</th><th>المورد</th>${isRole('manager') ? '<th class="right">التكلفة</th>' : ''}<th class="right">السعر</th><th class="right">المتاح</th></tr>
-      ${rows.map((i) => `<tr class="click" data-href="#/inventory/${i.id}"><td>${esc(i.name)}${/^SKU/.test(i.sku || '') ? '' : `<div class="small muted mono">${esc(i.sku)}</div>`}</td><td>${esc(i.category)}</td><td>${esc(i.supplier)}</td>${isRole('manager') ? `<td class="right">${money(i.cost)}</td>` : ''}<td class="right">${money(i.price)}</td>
+    $('#res').innerHTML = rows.length ? `<div class="table-wrap"><table class="stock"><tr><th>الصنف</th><th>التصنيف</th><th>المورد</th>${isRole('manager') ? '<th class="right cost">التكلفة</th>' : ''}<th class="right">السعر</th><th class="right">المتاح</th></tr>
+      ${rows.map((i) => `<tr class="click" data-href="#/inventory/${i.id}"><td>${esc(i.name)}${/^SKU/.test(i.sku || '') ? '' : `<div class="small muted mono">${esc(i.sku)}</div>`}</td><td>${esc(i.category)}</td><td>${esc(i.supplier)}</td>${isRole('manager') ? `<td class="right cost">${money(i.cost)}</td>` : ''}<td class="right">${money(i.price)}</td>
       <td class="right">${i.kind === 'service' ? '—' : `<span class="pill ${i.stock <= i.min_stock ? 'bad' : 'ok'}">${i.stock}</span>`}</td></tr>`).join('')}</table></div>` : '<div class="empty">مفيش أصناف.</div>';
     bindRows(el);
   };
@@ -688,7 +740,7 @@ async function pagePOS(el) {
     $$('.tile', el).forEach((b) => (b.onclick = () => add(items.find((i) => i.id == b.dataset.id))));
   };
   const priceOf = (i) => (has('dealers') && customer?.dealer && i.dealer_price > 0 ? i.dealer_price : i.price);
-  const add = (i) => { const l = cart.find((x) => x.item_id === i.id); l ? l.qty++ : cart.push({ item_id: i.id, description: i.name, qty: 1, unit_price: priceOf(i), taxable: i.taxable }); draw(); };
+  const add = (i) => { const l = cart.find((x) => x.item_id === i.id); l ? l.qty++ : cart.push({ item_id: i.id, description: i.name, qty: 1, unit_price: priceOf(i), taxable: i.taxable }); draw(); $('#tot .grand')?.classList.add('bump'); };
   const totals = () => calcTotals(cart, discount);
   const drawTotals = () => {
     const t = totals();
@@ -737,7 +789,7 @@ async function pagePOS(el) {
 
 // ------------------------------------------------------------------ invoices
 async function pageInvoices(el) {
-  el.innerHTML = pageTop('الفواتير', isRole('sell') ? '<a class="btn primary" href="#/pos">بيع جديد</a>' : '') + `<div class="card"><div class="row"><input class="grow" id="q" aria-label="بحث" placeholder="ابحث برقم الفاتورة أو العميل…">${sel('status', [['', 'كل الفواتير'], ...['unpaid', 'partial', 'paid', 'refunded', 'void'].map((k) => [k, INVOICE_STATES[k][0]])], '', 'حالة الفاتورة')}<input type="date" aria-label="من تاريخ" id="from"><input type="date" aria-label="لتاريخ" id="to"></div><div id="res" style="margin-top:10px"></div></div>`;
+  el.innerHTML = pageTop('الفواتير', isRole('sell') ? '<a class="btn primary" href="#/pos">بيع جديد</a>' : '') + `<div class="card"><div class="row"><input class="grow" id="q" aria-label="بحث" placeholder="ابحث برقم الفاتورة أو العميل…">${sel('status', [['', 'كل الفواتير'], ...['unpaid', 'partial', 'paid', 'refunded', 'void'].map((k) => [k, INVOICE_STATES[k][0]])], '', 'حالة الفاتورة')}<input type="date" aria-label="من تاريخ" id="from" value="${esc(hashQuery().get('from') || '')}"><input type="date" aria-label="لتاريخ" id="to" value="${esc(hashQuery().get('to') || '')}"></div><div id="res" style="margin-top:10px"></div></div>`;
   const load = async () => {
     const qs = new URLSearchParams({ q: $('#q').value, status: $('[name=status]', el).value, from: $('#from').value, to: $('#to').value });
     const rows = await GET('/invoices?' + qs);
