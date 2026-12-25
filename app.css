@@ -251,6 +251,12 @@ label { font-size: 13px; }
 .slip p { margin: 6px 0; } .slip .fine { font-size: 10px; }
 .doc .word { width: 170px; display: block; margin-bottom: 8px; }
 
+/* where devices are kept */
+.slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-top: 10px; }
+.slot { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; padding: 12px; border: 1px dashed var(--field-line); text-decoration: none; }
+.slot.full { border: 1px solid var(--line); border-inline-start: 4px solid var(--cyan); background: var(--soft); }
+td select { min-width: 96px; }
+
 .demo-bar { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; justify-content: center; padding: 8px 16px; background: var(--orange); color: var(--night); font-size: 13px; }
 .demo-bar .btn { color: #fff; } .demo-bar .btn::before { background: var(--night); }
 @media print { .demo-bar { display: none; } }
