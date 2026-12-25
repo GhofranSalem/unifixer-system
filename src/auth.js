@@ -40,7 +40,7 @@ function throttle(email, ip = '') {
   const k = `${email.toLowerCase()}|${ip}`; const now = Date.now();
   const list = (failures.get(k) || []).filter((t) => now - t < 15 * 60e3);
   if (list.length) failures.set(k, list); else failures.delete(k);
-  if (list.length >= 10) throw new AppError('Too many attempts. Try again in 15 minutes.', 429);
+  if (list.length >= 10) throw new AppError('محاولات كتير. جرّب تاني بعد 15 دقيقة.', 429);
   return () => {
     if (failures.size > 5000) failures.delete(failures.keys().next().value);
     list.push(now); failures.set(k, list);
@@ -80,22 +80,22 @@ function login(email, password, ip = '') {
   const u = get('SELECT * FROM users WHERE lower(email) = lower(?) AND active = 1', String(email || ''));
   // Always run the hash so response time doesn't reveal which emails have accounts.
   const ok = checkPassword(String(password || ''), u ? u.password_hash : DUMMY_HASH);
-  if (!u || !ok) { fail(); throw new AppError('Wrong email or password', 401); }
+  if (!u || !ok) { fail(); throw new AppError('الإيميل أو الباسورد غلط', 401); }
   return publicUser(u);
 }
 
 function listUsers() { return all('SELECT id, name, email, role, active, commission_rate, created_at FROM users ORDER BY id'); }
 function saveUser({ name, email, password, role, active, commission_rate }, id = null) {
-  if (commission_rate !== undefined && commission_rate !== null && (Number(commission_rate) < 0 || Number(commission_rate) > 100)) throw new AppError('commission_rate must be between 0 and 100');
-  if (role && !ROLES.includes(role)) throw new AppError(`role must be one of ${ROLES.join(', ')}`);
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new AppError('Please enter a valid email address');
-  if (password && String(password).length < 8) throw new AppError('Password must be at least 8 characters');
+  if (commission_rate !== undefined && commission_rate !== null && (Number(commission_rate) < 0 || Number(commission_rate) > 100)) throw new AppError('نسبة العمولة لازم تكون من 0 لـ 100');
+  if (role && !ROLES.includes(role)) throw new AppError(`الصلاحية مش معروفة (${ROLES.join(', ')})`);
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new AppError('اكتب إيميل صحيح');
+  if (password && String(password).length < 8) throw new AppError('الباسورد لازم يكون 8 حروف على الأقل');
   if (id) {
     const cur = get('SELECT * FROM users WHERE id = ?', id);
-    if (!cur) throw new AppError('User not found', 404);
-    if (email && get('SELECT 1 FROM users WHERE lower(email) = lower(?) AND id <> ?', email, id)) throw new AppError('Email already in use');
+    if (!cur) throw new AppError('المستخدم مش موجود', 404);
+    if (email && get('SELECT 1 FROM users WHERE lower(email) = lower(?) AND id <> ?', email, id)) throw new AppError('الإيميل مستخدم قبل كده');
     const losingAdmin = cur.role === 'admin' && cur.active && ((role && role !== 'admin') || (active !== undefined && !active));
-    if (losingAdmin && get("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND active = 1").n <= 1) throw new AppError('You need at least one active admin');
+    if (losingAdmin && get("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND active = 1").n <= 1) throw new AppError('لازم يفضل صاحب محل واحد نشط على الأقل');
     const sets = []; const vals = [];
     if (name) { sets.push('name = ?'); vals.push(name); }
     if (email) { sets.push('email = ?'); vals.push(email); }
@@ -107,10 +107,10 @@ function saveUser({ name, email, password, role, active, commission_rate }, id =
     if (sets.length) run(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`, ...vals, id);
     return publicUser(get('SELECT * FROM users WHERE id = ?', id));
   }
-  if (!name || !email || !password) throw new AppError('name, email and password are required');
+  if (!name || !email || !password) throw new AppError('الاسم والإيميل والباسورد مطلوبين');
   role = role || 'tech';
-  if (password.length < 8) throw new AppError('Password must be at least 8 characters');
-  if (get('SELECT 1 FROM users WHERE lower(email) = lower(?)', email)) throw new AppError('Email already in use');
+  if (password.length < 8) throw new AppError('الباسورد لازم يكون 8 حروف على الأقل');
+  if (get('SELECT 1 FROM users WHERE lower(email) = lower(?)', email)) throw new AppError('الإيميل مستخدم قبل كده');
   const r = run('INSERT INTO users (name, email, password_hash, role, commission_rate) VALUES (?,?,?,?,?)', name, email, hashPassword(password), role, Number(commission_rate) || 0);
   return publicUser(get('SELECT * FROM users WHERE id = ?', Number(r.lastInsertRowid)));
 }

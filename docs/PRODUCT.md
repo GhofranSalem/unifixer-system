@@ -1,15 +1,21 @@
-# OpenRepairPOS — product truth
+# Unifixer system: product truth
 
-The single source of truth for what OpenRepairPOS is and does. The website, guides, FAQ, social posts and anything an AI says about the product must agree with this file. If a feature isn't listed under "What it does today", don't claim it.
+What this copy of [OpenRepairPOS](https://github.com/turkert/openrepairpos) (MIT) does. Keep it in sync with the code; don't list planned features as available.
 
-- **Version described:** 0.5.0
-- **Last checked against the code:** 2026-11-03
-- **Website:** https://openrepairpos.com
-- **Source code:** https://github.com/turkert/openrepairpos
-- **License:** MIT (free to use, change and share, including commercially)
-- **Made by:** OpenRepairPOS, an independent open-source project (MIT), maintained by its contributors. The app includes reorder links to the Parts4Cells parts catalog; the maintainers have a working relationship with Parts4Cells, which is disclosed on the website's disclosure page.
+- **Based on:** OpenRepairPOS 0.5.0
+- **Last checked against the code:** 2026-12-25
 
----
+## What this copy changes
+
+- The whole app is in Egyptian Arabic, right to left, with the Unifixer identity. Currency EGP, time zone Africa/Cairo, tax 0 by default.
+- **Payments:** cash, InstaPay, Vodafone Cash, card, transfer, store credit, other.
+- **WhatsApp:** each ticket has a button that opens a ready message for its status. The person presses send; nothing is sent automatically.
+- **Search** ignores Arabic spelling variants (أ/إ/ا, ة/ه, ى/ي) and accepts Arabic digits and any phone format.
+- **Safety prompts in the web app:** cancelling a ticket offers to return its parts to stock; delivering without an invoice or with a balance asks first; adding or selling more than the stock asks first. The REST API and MCP do not ask.
+- **Ticket invoice:** discount and payment in one step; the deposit is applied automatically.
+- **Backup:** the owner can download one JSON file with the shop's data, including device passcodes, without password hashes or API keys. There is no restore from that file yet.
+- **Removed:** Parts4Cells links. The reorder list has no supplier links.
+- **Browser demo** (`npm run demo`): made-up data kept in the visitor's own browser. Not for real use.
 
 ## In one sentence
 
@@ -94,7 +100,7 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 - Serial/IMEI numbers per item.
 - Stock count screen. CSV import.
 - Purchase orders: create, mark ordered, receive in full or in part. Receiving updates stock and cost.
-- **Parts4Cells reorder list:** low-stock items with suggested quantities and a "Find on Parts4Cells" link each, a downloadable order list, and one click to turn them into a purchase order. It links to Parts4Cells' search; it doesn't place orders or check live prices or stock. The links carry a fixed tag (`utm_source=openrepairpos&utm_medium=referral&utm_campaign=app_parts_links`) so Parts4Cells can count visits from the app; the tag is the same for every shop and identifies no one (owner decision 2026-11-04). The app's Referrer-Policy is same-origin, so the shop's address isn't sent either.
+- **Reorder list:** low-stock items with suggested quantities, a downloadable order list, and one click to turn them into a purchase order.
 
 ### Appointments
 - Two-week planner. Book, mark done, cancel. Bookings can also come from an AI assistant.
@@ -120,10 +126,10 @@ OpenRepairPOS includes an MCP server, the standard way AI assistants connect to 
 - "Check in an iPhone 13 screen for Maria, 713-555-0142, deposit $50 cash"
 - "Mark T-1004 ready for pickup"
 - "Book Kevin tomorrow at 3pm"
-- "What's low on stock? Make a Parts4Cells purchase order"
+- "What's low on stock? Make a purchase order"
 - "Profit by repair type this month?"
 
-**Tools available to the AI:** search, fetch, find/get/create customer, list/get/create ticket, change status, add note, add part or labor, record deposit, log repair time, quote repair (from the price list), search inventory, adjust stock, Parts4Cells reorder list, create purchase order, create/get invoice, record payment, list/book appointments, shop report, shop info.
+**Tools available to the AI:** search, fetch, find/get/create customer, list/get/create ticket, change status, add note, add part or labor, record deposit, log repair time, quote repair (from the price list), search inventory, adjust stock, reorder list, create purchase order, create/get invoice, record payment, list/book appointments, shop report, shop info.
 
 **How to connect:**
 1. In OpenRepairPOS: Settings → AI & API → Create key. Copy the MCP link.
@@ -175,14 +181,3 @@ Don't claim these as available. Public wording: **"We're working on it."** Never
 5. Buyback / trade-in.
 6. Multi-location.
 7. QuickBooks / Xero export.
-
-## Wording rules for marketing
-
-- Say **"free forever"** and **"free and open source"** (owner decision 2026-11-06): OpenRepairPOS is MIT-licensed, has no paid version, and the copy a shop installs is theirs to use at no cost, permanently. Cloudflare's free plan hosts it in the shop's own account.
-- Say **"runs in your own free Cloudflare account"**. Mention that a GitHub account is also needed.
-- Say **"works with Claude and ChatGPT"** with the plan notes above. Don't claim support for other assistants unless tested.
-- **Competitors:** openrepairpos.com may name competitors anywhere on the site, including the blog (owner decision 2026-11-06). Say nothing promotional about them, compare on criteria where OpenRepairPOS truly wins, take every competitor price or limit from the vendor's own page with the date checked (evidence in `operations/research/`), never state anything false or misleading, and list what OpenRepairPOS doesn't have yet plainly.
-- Don't use competitors' logos, screenshots or wording.
-- **Independent project:** don't present OpenRepairPOS as a Parts4Cells product or say it is sponsored by Parts4Cells. Do keep the disclosure: the app has reorder links to the Parts4Cells catalog (buying through them is optional, any supplier can be used) and the maintainers have a working relationship with Parts4Cells.
-- **Zero data collection:** the app sends no analytics, usage data, owner emails or shop data to the project or anyone else (owner decision 2026-11-03). Never add telemetry without changing this file and the website first. The fixed utm tag on Parts4Cells links is not telemetry: the app sends nothing; it only labels the link the shop chooses to click.
-- Missing features: say **"We're working on it"**, never a date.

@@ -2,47 +2,55 @@
 const S = require('./services');
 
 function seedDemo(admin, tech = null) {
+  // Prices, people and suppliers below are made up.
   const items = [
-    ['iPhone 13 Screen (OLED)', 'Screens', 'part', 62, 2, 2, 'Parts4Cells'],
-    ['iPhone 13 Battery', 'Batteries', 'part', 14, 6, 3, 'Parts4Cells'],
-    ['iPhone 14 Pro Screen (OLED)', 'Screens', 'part', 145, 3, 2, 'Parts4Cells'],
-    ['Galaxy S23 Screen Assembly', 'Screens', 'part', 118, 1, 2, 'Parts4Cells'],
-    ['iPhone 12 Charging Port Flex', 'Flex cables', 'part', 9, 8, 3, 'Parts4Cells'],
-    ['USB‑C Fast Charger 20W', 'Accessories', 'product', 6, 25, 5, ''],
-    ['Tempered Glass Protector', 'Accessories', 'product', 1.2, 60, 20, ''],
-    ['Diagnostic Fee', 'Services', 'service', 0, 0, 0, ''],
-    ['Labor – Screen Replacement', 'Services', 'service', 0, 0, 0, ''],
-  ].map(([name, category, kind, cost, stock, min_stock, supplier]) =>
-    S.saveItem({ name, category, kind, cost, price: kind === 'service' ? (name.startsWith('Diag') ? 30 : 40) : Math.round(cost * 2.2), stock, min_stock, supplier }, null, admin));
+    ['باغة Samsung A54', 'باغات', 'part', 180, 6, 3, 'مورد تجريبي'],
+    ['شاشة Samsung A54', 'شاشات', 'part', 1800, 2, 2, 'مورد تجريبي'],
+    ['بطارية iPhone 13', 'بطاريات', 'part', 650, 4, 2, 'مورد تجريبي'],
+    ['شاشة iPhone 13', 'شاشات', 'part', 3200, 1, 2, 'مورد تجريبي'],
+    ['سوكت شحن Redmi Note 12', 'سوكتات', 'part', 60, 8, 3, 'مورد تجريبي'],
+    ['شاحن Type-C 25W', 'إكسسوار', 'product', 180, 15, 5, ''],
+    ['اسكرينة زجاج', 'إكسسوار', 'product', 20, 60, 20, ''],
+    ['كشف وتشخيص', 'خدمات', 'service', 0, 0, 0, ''],
+  ].map(([name, category, kind, cost, stock, min_stock, supplier], i) =>
+    S.saveItem({ name, category, kind, cost, price: [450, 2400, 950, 4200, 150, 300, 60, 100][i], stock, min_stock, supplier }, null, admin));
 
   [
-    ['Apple', 'iPhone 13', 'Screen replacement', 189, items[0].id],
-    ['Apple', 'iPhone 13', 'Battery replacement', 79, items[1].id],
-    ['Apple', 'iPhone 14 Pro', 'Screen replacement', 329, items[2].id],
-    ['Apple', 'iPhone 12', 'Charging port repair', 89, items[4].id],
-    ['Samsung', 'Galaxy S23', 'Screen replacement', 279, items[3].id],
+    ['Samsung', 'Galaxy A54', 'تغيير باغة', 700, items[0].id],
+    ['Samsung', 'Galaxy A54', 'تغيير شاشة', 2800, items[1].id],
+    ['Apple', 'iPhone 13', 'تغيير بطارية', 1200, items[2].id],
+    ['Apple', 'iPhone 13', 'تغيير شاشة', 4700, items[3].id],
+    ['Xiaomi', 'Redmi Note 12', 'سوكت شحن', 350, items[4].id],
   ].forEach(([brand, model, repair, price, item_id]) => S.savePrice({ brand, model, repair, price, item_id, minutes: 60, warranty_days: 90 }));
 
-  const c1 = S.saveCustomer({ first_name: 'Maria', last_name: 'Lopez', phone: '713-555-0142', email: 'maria@example.com' });
-  const c2 = S.saveCustomer({ first_name: 'James', last_name: 'Carter', phone: '832-555-0199' });
-  const c3 = S.saveCustomer({ first_name: 'Priya', last_name: 'Shah', phone: '281-555-0123', company: 'Shah Dental' });
+  const person = (first_name, last_name, phone) => S.saveCustomer({ first_name, last_name, phone });
+  const c1 = person('أحمد', 'حسن', '01000000001'); const c2 = person('منى', 'إبراهيم', '01000000002');
+  const c3 = person('كريم', 'سمير', '01000000003'); const c4 = person('هبة', 'مصطفى', '01000000004');
 
+  const st = S.getSettings().ticket_statuses; // new, diagnosing, approval, parts, in repair, ready, collected, cancelled
   const d = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
-  const t1 = S.createTicket({ customer_id: c1.id, device_type: 'Phone', brand: 'Apple', model: 'iPhone 13', serial: '356789101112131', issue: 'Cracked screen, touch works', repair_type: 'Screen replacement', estimate: 189, due_date: d(1), assigned_to: tech?.id || admin.id }, admin);
+  const ticket = (c, brand, model, issue, repair_type, estimate, due, extra = {}) =>
+    S.createTicket({ customer_id: c.id, device_type: 'موبايل', brand, model, issue, repair_type, estimate, due_date: d(due), ...extra }, admin);
+  const move = (t, i) => S.setTicketStatus({ ticket_id: t.id, status: st[i], notify_customer: false }, admin);
+
+  const t1 = ticket(c1, 'Samsung', 'Galaxy A54', 'الباغة مكسورة والصورة واللمس شغالين', 'تغيير باغة', 700, 0, { serial: '356789101112131', assigned_to: tech?.id || admin.id, deposit: { amount: 200, method: 'vodafone_cash' } });
   S.addTicketItem({ ticket_id: t1.id, item_id: items[0].id }, admin);
-  S.setTicketStatus({ ticket_id: t1.id, status: 'In repair', notify_customer: false }, admin);
-  const t2 = S.createTicket({ customer_id: c2.id, device_type: 'Phone', brand: 'Samsung', model: 'Galaxy S23', issue: 'Dropped, display black', repair_type: 'Screen replacement', estimate: 279, due_date: d(-1) }, admin);
-  S.addNote({ ticket_id: t2.id, type: 'diagnostic', body: 'Display assembly damaged; frame OK. Part ordered.' }, admin);
-  S.setTicketStatus({ ticket_id: t2.id, status: 'Waiting for parts', notify_customer: false }, admin);
-  const t3 = S.createTicket({ customer_id: c3.id, device_type: 'Phone', brand: 'Apple', model: 'iPhone 12', issue: 'Not charging', repair_type: 'Charging port', estimate: 89, due_date: d(0) }, admin);
-  S.addTicketItem({ ticket_id: t3.id, item_id: items[4].id }, admin);
-  S.addTicketItem({ ticket_id: t3.id, description: 'Labor – port replacement', unit_price: 80 }, admin);
-  S.setTicketStatus({ ticket_id: t3.id, status: 'Ready for pickup', notify_customer: false }, admin);
-  const inv = S.createInvoice({ ticket_id: t3.id }, admin);
-  S.recordPayment({ invoice_id: inv.id, method: 'card' }, admin);
-  S.setTicketStatus({ ticket_id: t3.id, status: 'Completed', notify_customer: false }, admin);
+  S.addTicketItem({ ticket_id: t1.id, description: 'مصنعية تغيير باغة', unit_price: 250 }, admin);
+  S.addNote({ ticket_id: t1.id, type: 'diagnostic', body: 'غيّرنا الباغة والشاشة الأصلية زي ما هي.' }, admin);
+  move(t1, 5);
+  const t2 = ticket(c2, 'Apple', 'iPhone 13', 'وقع والشاشة سودا', 'تغيير شاشة', 4700, -1);
+  S.addNote({ ticket_id: t2.id, type: 'diagnostic', body: 'الشاشة تالفة والبوردة سليمة. مستنيين الشاشة الجديدة.' }, admin);
+  move(t2, 3);
+  move(ticket(c3, 'Oppo', 'Reno 8', 'وقع في المياه ومش بيفتح', 'أضرار مياه', 0, 2), 1);
+  ticket(c4, 'Samsung', 'Galaxy S23', 'البطارية بتخلص بسرعة', 'تغيير بطارية', 1300, 1);
+  const t5 = ticket(c4, 'Xiaomi', 'Redmi Note 12', 'مش بيشحن', 'سوكت شحن', 350, 0);
+  S.addTicketItem({ ticket_id: t5.id, item_id: items[4].id }, admin);
+  S.addTicketItem({ ticket_id: t5.id, description: 'مصنعية تغيير سوكت', unit_price: 200 }, admin);
+  move(t5, 5);
+  S.recordPayment({ invoice_id: S.createInvoice({ ticket_id: t5.id }, admin).id, method: 'instapay' }, admin);
+  move(t5, 6);
   S.createInvoice({ customer_id: c1.id, lines: [{ item_id: items[5].id, qty: 1 }, { item_id: items[6].id, qty: 2 }], payments: [{ method: 'cash' }] }, admin);
-  S.bookAppointment({ name: 'Walk-in: Kevin', phone: '713-555-0177', starts_at: `${d(0)}T15:00`, title: 'iPad screen quote' }, admin);
+  S.bookAppointment({ name: 'سارة', phone: '01000000005', starts_at: `${d(0)}T18:00`, title: 'كشف على iPad' }, admin);
 }
 
 module.exports = { seedDemo };

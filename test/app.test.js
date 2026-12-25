@@ -52,9 +52,9 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
   await t.test('status change + public tracking hides internal notes', async () => {
     await call('POST', `/api/tickets/${tk.id}/notes`, { type: 'internal', body: 'secret' });
     await call('POST', `/api/tickets/${tk.id}/notes`, { type: 'diagnostic', body: 'Screen replaced' });
-    await call('PUT', `/api/tickets/${tk.id}`, { status: 'Ready for pickup' });
+    await call('PUT', `/api/tickets/${tk.id}`, { status: 'جاهز للاستلام' });
     const pub = (await call('GET', `/api/track/${tk.tracking_code}`, null, { cookie: '' })).body;
-    assert.equal(pub.status, 'Ready for pickup');
+    assert.equal(pub.status, 'جاهز للاستلام');
     assert.deepEqual(pub.updates.map((u) => u.body), ['Screen replaced']);
     assert.ok(!JSON.stringify(pub).includes('secret'));
   });
@@ -76,7 +76,7 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
   });
 
   await t.test('purchase order receive adds stock', async () => {
-    const po = (await call('POST', '/api/purchase-orders', { supplier: 'Parts4Cells', lines: [{ item_id: part.id, qty: 5 }] })).body;
+    const po = (await call('POST', '/api/purchase-orders', { supplier: 'مورد العبد', lines: [{ item_id: part.id, qty: 5 }] })).body;
     const rec = (await call('POST', `/api/purchase-orders/${po.id}/receive`, {})).body;
     assert.equal(rec.status, 'received');
     assert.equal((await call('GET', `/api/items/${part.id}`)).body.stock, 7);
@@ -104,7 +104,7 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.equal((await call('GET', `/api/tickets/${tk2.id}`)).body.deposit_total, 20);
     const inv2 = (await call('POST', `/api/tickets/${tk2.id}/invoice`)).body;
     assert.equal(inv2.paid, 20);
-    await call('PUT', `/api/tickets/${tk2.id}`, { status: 'Completed' });
+    await call('PUT', `/api/tickets/${tk2.id}`, { status: 'اتسلّم' });
     const rep = (await call('GET', '/api/reports')).body;
     const bt = rep.by_repair_type.find((x) => x.repair_type === 'Battery replacement');
     assert.equal(bt.jobs, 1); assert.equal(bt.revenue, 150); assert.equal(bt.cost, 50); assert.equal(bt.profit, 100);
@@ -162,20 +162,94 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.equal((await call('GET', '/api/tickets/%E0')).status, 400);
   });
 
-  await t.test('Parts4Cells integration is always on and cannot be disabled', async () => {
-    await call('POST', '/api/items', { name: 'Low part', cost: 5, price: 10, stock: 0, min_stock: 2 });
-    await call('PUT', '/api/settings', { p4c_enabled: false, p4c_search_url: 'https://other.example/?q={query}' });
+  await t.test('reorder list has no supplier advertising', async () => {
+    await call('POST', '/api/items', { name: 'Low part', cost: 5, price: 10, stock: 0, min_stock: 2, supplier: 'مورد العبد' });
+    const low = (await call('GET', '/api/parts-order-list')).body.find((r) => r.name === 'Low part');
+    assert.equal(low.suggested_qty, 4);
+    assert.equal(low.supplier, 'مورد العبد');
+    assert.ok(!('parts4cells_url' in low));
+    assert.ok(!Object.keys((await call('GET', '/api/settings')).body).some((k) => k.startsWith('p4c')));
+  });
+
+  await t.test('Egyptian defaults', async () => {
     const st = (await call('GET', '/api/settings')).body;
-    assert.equal(st.p4c_enabled, true);
-    assert.ok(st.p4c_search_url.startsWith('https://parts4cells.com/'));
-    const list = (await call('GET', '/api/parts-order-list')).body;
-    assert.ok(list.length && list.every((r) => r.parts4cells_url.startsWith('https://parts4cells.com/')));
-    // Links carry only a fixed source tag, never anything about the shop.
-    for (const r of list) {
-      const u = new URL(r.parts4cells_url);
-      assert.deepEqual([...u.searchParams.keys()].sort(), ['q', 'utm_campaign', 'utm_medium', 'utm_source']);
-      assert.equal(u.searchParams.get('utm_source'), 'openrepairpos');
+    assert.deepEqual([st.currency, st.timezone, st.tax_rate], ['EGP', 'Africa/Cairo', 0]);
+  });
+
+  await t.test('renamed statuses keep the ready counter and hide cancelled steps from customers', async () => {
+    const orig = (await call('GET', '/api/settings')).body;
+    const before = (await call('GET', '/api/dashboard')).body.ready_for_pickup;
+    const x = (await call('POST', '/api/tickets', { customer_id: cust.id, issue: 'x' })).body;
+    await call('PUT', '/api/settings', { ticket_statuses: [...orig.ticket_statuses, 'تعالى استلم', 'مرفوض'], ready_statuses: ['جاهز للاستلام', 'تعالى استلم'], cancelled_statuses: ['اتلغى', 'مرفوض'] });
+    await call('PUT', `/api/tickets/${x.id}`, { status: 'تعالى استلم' });
+    assert.equal((await call('GET', '/api/dashboard')).body.ready_for_pickup, before + 1);
+    const pub = (await call('GET', `/api/track/${x.tracking_code}`)).body;
+    assert.ok(pub.statuses.includes('تعالى استلم') && !pub.statuses.includes('مرفوض') && !pub.statuses.includes('اتلغى'));
+    assert.equal((await call('PUT', '/api/settings', { ready_statuses: ['مش موجودة'] })).status, 400);
+    await call('PUT', `/api/tickets/${x.id}`, { status: 'اتلغى' });
+    await call('PUT', '/api/settings', { ticket_statuses: orig.ticket_statuses, ready_statuses: orig.ready_statuses, cancelled_statuses: orig.cancelled_statuses });
+  });
+
+  await t.test('search ignores Arabic spelling variants, digit shapes and phone formats', async () => {
+    const c = (await call('POST', '/api/customers', { first_name: 'أحمد', last_name: 'مصطفى', phone: '٠١٠٠ ١٢٣ ٤٥٦٧' })).body;
+    assert.equal(c.phone, '0100 123 4567');
+    const x = (await call('POST', '/api/tickets', { customer_id: c.id, issue: 'بطارية ضعيفة', serial: '356789101112131' })).body;
+    const find = async (url, q, id) => (await call('GET', `${url}?q=${encodeURIComponent(q)}`)).body.some((r) => r.id === id);
+    for (const q of ['احمد', 'مصطفي', '01001234567', '٠١٠٠١٢٣٤٥٦٧', '+20 100 123 4567', '4567']) {
+      assert.ok(await find('/api/customers', q, c.id), `customer: ${q}`);
+      assert.ok(await find('/api/tickets', q, x.id), `ticket: ${q}`);
     }
+    assert.ok(await find('/api/tickets', 'بطاريه', x.id));
+    assert.ok(await find('/api/tickets', '٣٥٦٧٨٩', x.id));
+    assert.ok(!(await find('/api/customers', 'iphone 4567', c.id)), 'device names must not match phone digits');
+    assert.ok(!(await find('/api/customers', '%', c.id)), '% is plain text');
+    const i = (await call('POST', '/api/items', { name: 'شاشة أوبو', price: 1, barcode: '622999' })).body;
+    assert.ok(await find('/api/items', 'شاشه اوبو', i.id));
+    assert.ok(await find('/api/items', '٦٢٢٩٩٩', i.id));
+  });
+
+  await t.test('InstaPay and Vodafone Cash are real payment methods; unknown ones are rejected', async () => {
+    const x = (await call('POST', '/api/tickets', { customer_id: cust.id, issue: 'x', estimate: 300, deposit: { amount: 100, method: 'vodafone_cash' } })).body;
+    assert.equal((await call('POST', `/api/tickets/${x.id}/deposits`, { amount: 5, method: 'nope' })).status, 400);
+    const inv = (await call('POST', `/api/tickets/${x.id}/invoice`)).body;
+    const paid = (await call('POST', `/api/invoices/${inv.id}/payments`, { method: 'instapay', reference: '123' })).body;
+    assert.equal(paid.status, 'paid');
+    assert.equal((await call('POST', `/api/invoices/${inv.id}/payments`, { method: 'toString', amount: 1 })).status, 400);
+    const by = Object.fromEntries((await call('GET', '/api/reports')).body.payments_by_method.map((p) => [p.method, p.amount]));
+    assert.equal(by.instapay, 200); assert.equal(by.vodafone_cash, 100);
+  });
+
+  await t.test('WhatsApp link data: Egyptian mobiles only, message matches the status, no passcode', async () => {
+    const wa = async (phone) => {
+      const c = (await call('POST', '/api/customers', { first_name: 'W', phone })).body;
+      const x = (await call('POST', '/api/tickets', { customer_id: c.id, brand: 'Samsung', model: 'A54', issue: 'x', passcode: '482916' })).body;
+      await call('PUT', `/api/tickets/${x.id}`, { status: 'جاهز للاستلام' });
+      return (await call('GET', `/api/tickets/${x.id}`)).body.whatsapp;
+    };
+    for (const p of ['01001234567', '+20 100 123 4567', '00201001234567', '٠١٠٠١٢٣٤٥٦٧']) assert.equal((await wa(p)).phone, '201001234567', p);
+    for (const p of ['', '0223456789', '12345']) assert.equal((await wa(p)).phone, '', p);
+    const m = (await wa('01001234567')).text;
+    assert.ok(m.includes('Samsung A54 جاهز للاستلام') && !m.includes('482916'));
+  });
+
+  await t.test('backup holds the shop data without password hashes or keys, owner only', async () => {
+    const b = (await call('GET', '/api/backup')).body;
+    assert.ok(b.tables.customers.length && b.tables.tickets.length && b.tables.invoices.length && b.tables.users.length);
+    assert.ok(!JSON.stringify(b).includes('pbkdf2$'));
+    assert.ok(!('kv' in b.tables) && !('api_keys' in b.tables));
+    assert.equal((await fetch(`${base}/api/backup`)).status, 401);
+  });
+
+  await t.test('appointments find the customer whatever way the phone is written', async () => {
+    const c = (await call('POST', '/api/customers', { first_name: 'سلمى', phone: '0111 222 3344' })).body;
+    assert.equal((await call('POST', '/api/appointments', { phone: '+201112223344', starts_at: '2026-11-05T14:30' })).body.customer_id, c.id);
+    assert.equal((await call('POST', '/api/appointments', { phone: '3344', starts_at: '2026-11-05T14:30' })).body.customer_id, null);
+  });
+
+  await t.test('removing a deposit leaves a trace', async () => {
+    const x = (await call('POST', '/api/tickets', { customer_id: cust.id, issue: 'x', deposit: { amount: 77, method: 'cash' } })).body;
+    await call('DELETE', `/api/tickets/${x.id}/deposits/${x.deposits[0].id}`);
+    assert.ok((await call('GET', '/api/backup')).body.tables.audit_log.some((a) => a.action === 'deposit.remove' && a.detail.includes('77')));
   });
 
   await t.test('sign out ends the session', async () => {
@@ -213,7 +287,7 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     const old = await mkCust('Old');
     for (let i = 0; i < 6; i++) {
       const x = (await call('POST', '/api/tickets', { customer_id: old.id, issue: 'old', due_date: '2020-01-0' + (i + 1) })).body;
-      await call('PUT', `/api/tickets/${x.id}`, { status: 'Completed' });
+      await call('PUT', `/api/tickets/${x.id}`, { status: 'اتسلّم' });
     }
     const fresh = (await call('POST', '/api/tickets', { customer_id: old.id, issue: 'new', due_date: '2099-01-01' })).body;
     const openList = (await call('GET', '/api/tickets?open=1&limit=3')).body;

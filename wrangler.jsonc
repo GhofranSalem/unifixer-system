@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "openrepairpos",
+  "name": "unifixer-system",
   "main": "src/worker.mjs",
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat"],
@@ -24,7 +24,7 @@
     "PASSWORD_ITERATIONS": "100000"
   },
 
-  // Optional notifications — add as secrets in the Cloudflare dashboard (Workers → openrepairpos → Settings → Variables):
+  // Optional notifications — add as secrets in the Cloudflare dashboard (Workers → unifixer-system → Settings → Variables):
   //   SETUP_CODE, RESEND_API_KEY, EMAIL_FROM, TWILIO_SID, TWILIO_TOKEN, TWILIO_FROM, NOTIFY_WEBHOOK_URL, WEBHOOK_SECRET
 
   "observability": { "enabled": true }

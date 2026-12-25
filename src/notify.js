@@ -3,6 +3,8 @@
 //            or SMTP_HOST/SMTP_PORT/SMTP_USER/SMTP_PASS/SMTP_FROM (Node.js self-hosting only)
 //   SMS:     TWILIO_SID, TWILIO_TOKEN, TWILIO_FROM
 //   Webhook: NOTIFY_WEBHOOK_URL  (receives JSON; plug into Zapier/Make/n8n or any SMS provider)
+const { intlPhone } = require('./text');
+
 let smtpSend = null; // set by server.js when SMTP is configured (Node only)
 function setSmtp(fn) { smtpSend = fn; }
 
@@ -42,14 +44,14 @@ async function sendEmail(to, subject, text) {
 }
 
 function message(ticket, s) {
-  const device = [ticket.brand, ticket.model].filter(Boolean).join(' ') || 'device';
+  const device = [ticket.brand, ticket.model].filter(Boolean).join(' ') || 'الجهاز';
   const link = s.public_url ? `${s.public_url.replace(/\/$/, '')}/track/${ticket.tracking_code}` : '';
   const lines = {
-    'Waiting for approval': `We've diagnosed your ${device} and need your approval to continue.`,
-    'Waiting for parts': `We're waiting on parts for your ${device}. We'll update you as soon as they arrive.`,
-    'Ready for pickup': `Good news — your ${device} is ready for pickup!`,
+    'مستني موافقة العميل': `كشفنا على ${device} ومحتاجين موافقتك علشان نكمّل الصيانة.`,
+    'مستني قطعة غيار': `مستنيين قطعة غيار لـ ${device}، وهنبلغك أول ما توصل.`,
   };
-  const body = `${s.store_name}: ${lines[ticket.status] || `Your ${device} repair status is now "${ticket.status}".`} Ticket ${ticket.number}.${link ? ` Track: ${link}` : ''}${s.store_phone ? ` Questions? ${s.store_phone}` : ''}`;
+  const line = (s.ready_statuses || []).includes(ticket.status) ? `${device} جاهز للاستلام.` : lines[ticket.status] || `حالة ${device} دلوقتي: ${ticket.status}.`;
+  const body = `${s.store_name}: ${line}\nرقم أمر الصيانة: ${ticket.number}${link ? `\nتابع جهازك: ${link}` : ''}${s.store_phone ? `\nللاستفسار: ${s.store_phone}` : ''}`;
   return { subject: `${s.store_name} – ${ticket.number}: ${ticket.status}`, body };
 }
 
@@ -62,7 +64,7 @@ async function ticketStatus(ticket, s) {
     const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${process.env.TWILIO_SID}/Messages.json`, {
       method: 'POST',
       headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ From: process.env.TWILIO_FROM, To: ticket.customer_phone, Body: body }),
+      body: new URLSearchParams({ From: process.env.TWILIO_FROM, To: intlPhone(ticket.customer_phone) ? '+' + intlPhone(ticket.customer_phone) : ticket.customer_phone, Body: body }),
     });
     if (!r.ok) throw new Error(`SMS failed (${r.status})`);
     sent.push('sms');

@@ -17,9 +17,9 @@ const add = (method, path, access, fn) => {
 // ---- public (no login)
 add('GET', '/status', 'public', () => ({ setup_required: A.needsSetup(), setup_code_required: A.needsSetup() && !!process.env.SETUP_CODE, store_name: S.getSettings().store_name }));
 add('POST', '/setup', 'public', (c) => {
-  if (!A.needsSetup()) throw new S.AppError('Already set up', 403);
+  if (!A.needsSetup()) throw new S.AppError('المحل متسجّل قبل كده', 403);
   // Optional: set SETUP_CODE in the environment so only you can create the first account.
-  if (process.env.SETUP_CODE && String(c.body.setup_code || '') !== process.env.SETUP_CODE) throw new S.AppError('Wrong setup code', 403);
+  if (process.env.SETUP_CODE && String(c.body.setup_code || '') !== process.env.SETUP_CODE) throw new S.AppError('كود التركيب غلط', 403);
   const { store_name, sample_data, timezone, setup_code, ...user } = c.body;
   const u = A.saveUser({ name: user.name, email: user.email, password: user.password, role: 'admin' });
   const patch = {};
@@ -60,10 +60,10 @@ add('POST', '/customers/:id/store-credit', 'manager', (c) => S.addStoreCredit({ 
 
 add('GET', '/tickets', 'tech', (c) => S.listTickets({ ...c.query, open: c.query.open === '1', assigned_to: c.query.assigned_to ? Number(c.query.assigned_to) : null, customer_id: c.query.customer_id ? Number(c.query.customer_id) : null }));
 add('POST', '/tickets', 'tech', (c) => S.createTicket(c.body, c.user));
-add('GET', '/tickets/:id', 'tech', (c) => S.getTicket(c.params.id));
+add('GET', '/tickets/:id', 'tech', (c) => { const t = S.getTicket(c.params.id); return { ...t, whatsapp: S.whatsappFor(t) }; });
 add('PUT', '/tickets/:id', 'tech', (c) => S.updateTicket(c.id, c.body, c.user));
 add('POST', '/tickets/:id/notes', 'tech', (c) => {
-  if (!['internal', 'diagnostic'].includes(c.body.type || 'internal')) throw new S.AppError('type must be internal or diagnostic');
+  if (!['internal', 'diagnostic'].includes(c.body.type || 'internal')) throw new S.AppError('نوع الملاحظة مش معروف');
   S.addNote({ ticket_id: c.id, type: c.body.type || 'internal', body: String(c.body.body || '') }, c.user);
   return S.getTicket(c.id);
 });
@@ -108,6 +108,9 @@ add('GET', '/appointments', 'tech', (c) => S.listAppointments(c.query));
 add('POST', '/appointments', 'tech', (c) => S.bookAppointment(c.body, c.user));
 add('PUT', '/appointments/:id', 'tech', (c) => S.updateAppointment(c.id, c.body));
 
+// Everything the shop entered, for safe keeping. Never password hashes, API keys or internal secrets.
+add('GET', '/backup', 'admin', (c) => S.backup(c.user));
+
 add('GET', '/reports', 'manager', (c) => S.report(c.query));
 
 // ------------------------------------------------------------------ dispatcher
@@ -144,23 +147,23 @@ async function handleApi(request, path, ip = '') {
   try {
     if (!['GET', 'HEAD'].includes(request.method)) {
       const text = await request.text();
-      if (text.length > 5e6) throw new S.AppError('Request too large', 413);
-      if (text) { try { c.body = JSON.parse(text); } catch { throw new S.AppError('Invalid JSON'); } }
+      if (text.length > 5e6) throw new S.AppError('حجم الطلب كبير', 413);
+      if (text) { try { c.body = JSON.parse(text); } catch { throw new S.AppError('البيانات المبعوتة مش سليمة'); } }
     }
     if (route.access !== 'public') {
       const auth = request.headers.get('authorization') || '';
       const bearer = auth.startsWith('Bearer ');
       let cookie = ''; try { cookie = decodeURIComponent(cookieOf(request, COOKIE) || ''); } catch {}
       c.user = bearer ? A.checkApiKey(auth.slice(7).trim()) : A.readSession(cookie);
-      if (!c.user) return json({ error: 'Not signed in' }, 401);
-      if (rank[c.user.role] < rank[route.access]) return json({ error: `Requires ${route.access} role` }, 403);
+      if (!c.user) return json({ error: 'لازم تسجّل دخول' }, 401);
+      if (rank[c.user.role] < rank[route.access]) return json({ error: `محتاج صلاحية ${{ manager: 'مدير', admin: 'صاحب المحل' }[route.access] || 'فني'}` }, 403);
       // Cookie-authenticated writes must come from our own pages (CSRF protection).
-      if (!bearer && request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'Cross-site request blocked' }, 403);
-    } else if (request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'Cross-site request blocked' }, 403);
+      if (!bearer && request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'الطلب جاي من موقع تاني واتمنع' }, 403);
+    } else if (request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'الطلب جاي من موقع تاني واتمنع' }, 403);
     return json(await route.fn(c), 200, headers);
   } catch (e) {
     const f = S.friendlyError(e);
-    if (!f) { console.error(e); return json({ error: 'Server error' }, 500); }
+    if (!f) { console.error(e); return json({ error: 'حصل خطأ في السيرفر' }, 500); }
     return json({ error: f.message }, f.status || 400);
   }
 }

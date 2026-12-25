@@ -1,0 +1,2 @@
+{ "name": "Unifixer", "short_name": "Unifixer", "lang": "ar", "dir": "rtl", "start_url": "/", "display": "standalone", "background_color": "#04121A", "theme_color": "#04121A",
+  "icons": [{ "src": "/brand/unifixer-app-icon.svg", "sizes": "any", "type": "image/svg+xml" }, { "src": "/brand/unifixer-app-icon.png", "sizes": "1024x1024", "type": "image/png" }] }
