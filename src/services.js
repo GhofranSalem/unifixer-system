@@ -1094,6 +1094,8 @@ function dashboard(user = null) {
     ready_for_pickup: open.filter((t) => s.ready_statuses.includes(t.status)).length,
     today_revenue: money(get(`SELECT COALESCE(SUM(total),0) AS v FROM invoices WHERE status <> 'void' AND ${localDay('created_at')} = ?`, today).v - get(`SELECT COALESCE(SUM(amount),0) AS v FROM refunds WHERE ${localDay('created_at')} = ?`, today).v),
     my_commission: user?.id ? M.myCommission(user, today.slice(0, 8) + '01', today) : 0,
+    // Sales of the last seven days, managers only.
+    week: M.isManager(user) ? Array.from({ length: 7 }, (_, i) => addDays(today, i - 6)).map((day) => ({ day, amount: money(get(`SELECT COALESCE((SELECT SUM(total) FROM invoices WHERE status <> 'void' AND ${localDay('created_at')} = ?),0) - COALESCE((SELECT SUM(amount) FROM refunds WHERE ${localDay('created_at')} = ?),0) AS v`, day, day).v) })) : null,
     today_appointments: listAppointments({ from: today, to: today }),
     low_stock: searchItems({ low: true, limit: 50 }),
     by_status: s.ticket_statuses.map((st) => ({ status: st, n: open.filter((t) => t.status === st).length })).filter((x) => x.n),

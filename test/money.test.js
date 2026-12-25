@@ -252,6 +252,12 @@ test('money, warranty and staff limits', async (t) => {
     await owner('POST', '/reprice', { category: 'كابلات', percent: 12, apply: true }); assert.equal((await owner('GET', `/items/${it.id}`)).price, 110);
   });
 
+  await t.test('dashboard: the week adds up, and only managers see it', async () => {
+    const x = await owner('GET', '/dashboard');
+    assert.equal(x.week.length, 7); assert.equal(x.week.at(-1).day, x.today); assert.equal(x.week.at(-1).amount, x.today_revenue);
+    assert.equal((await tech('GET', '/dashboard')).week, null); assert.equal((await cashier('GET', '/dashboard')).week, null);
+  });
+
   await t.test('restore brings everything back, or changes nothing', async () => {
     const file = await owner('GET', '/backup');
     assert.ok(!JSON.stringify(file).includes('password_hash'));
