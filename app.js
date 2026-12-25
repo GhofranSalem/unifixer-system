@@ -189,7 +189,7 @@ function shell() {
       <nav aria-label="القايمة">${NAV_GROUPS.map(([g, list]) => [g, list.filter(allowed)]).filter(([, list]) => list.length).map(([g, list]) => (g ? `<div class="nav-h">${g}</div>` : '') + list.map(([h, l]) => `<a href="${h}">${icon(h)}${l}</a>`).join('')).join('')}</nav>
       <div class="foot"><div><b>${esc(ME.name)}</b> · ${esc(nameOf(ME.role))}</div>
         <div class="row" style="margin-top:6px"><button class="btn sm" id="clock">${ME.clocked_in ? 'انصراف' : 'حضور'}</button><a href="#" id="logout">خروج</a></div>
-        <div style="margin-top:10px"><a href="https://openrepairpos.com" target="_blank" rel="noopener">مبني على OpenRepairPOS</a></div></div>
+        <div style="margin-top:10px"><a href="https://unifixer.pages.dev/" target="_blank" rel="noopener">موقع Unifixer</a></div></div>
     </aside><main id="main"></main>
     <nav class="tabbar" aria-label="تنقل سريع">${[['#/', 'الرئيسية'], ['#/tickets', 'الأوامر'], ['#/tickets/new', 'استلام'], isRole('sell') ? ['#/pos', 'البيع'] : ['#/inventory', 'المخزون'], ['#/customers', 'العملاء']].map(([h, l]) => `<a href="${h}"${h.endsWith('new') ? ' class="hot"' : ''}>${icon(h)}<span>${l}</span></a>`).join('')}</nav></div>`;
   drawTimerBadge();
