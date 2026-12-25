@@ -7,7 +7,7 @@ import { handleApi } from '../src/api.js';
 import * as auth from './auth.js';
 import { seedDemo } from '../src/seed.js';
 
-const DB = 'unifixer-demo-2'; // a new name gives returning visitors the new sample data
+const DB = 'unifixer-demo-3'; // a new name gives returning visitors the new sample data
 const idb = (mode, fn) => new Promise((ok, no) => {
   const o = indexedDB.open(DB, 1);
   o.onupgradeneeded = () => o.result.createObjectStore('f');

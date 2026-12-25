@@ -1,4 +1,5 @@
 // Sample data so a new shop can try every screen. Used by `npm run seed` and the setup wizard.
+const { run } = require('./db');
 const S = require('./services');
 const M = require('./money');
 const X = require('./shop');
@@ -38,6 +39,15 @@ function seedDemo(admin, tech = null) {
   const ticket = (c, brand, model, issue, repair_type, estimate, due, extra = {}) =>
     S.createTicket({ customer_id: c.id, device_type: 'موبايل', brand, model, issue, repair_type, estimate, due_date: d(due), ...extra }, admin);
   const move = (t, i) => S.setTicketStatus({ ticket_id: t.id, status: st[i], notify_customer: false }, admin);
+
+  // Made-up sales on the days before today, so the week chart has something to show. Only sample data is ever back-dated.
+  [[6, 'جراب سيليكون', 900], [5, 'سماعة بلوتوث', 2100], [3, 'باور بانك', 1450], [2, 'ساعة ذكية', 3200], [1, 'كابل وشاحن', 780]].forEach(([ago, description, unit_price]) => {
+    const { id } = S.createInvoice({ lines: [{ description, unit_price }], payments: [{ method: 'instapay' }] }, admin);
+    const at = new Date(Date.now() - ago * 864e5).toISOString().slice(0, 19).replace('T', ' ');
+    run('UPDATE invoices SET created_at = ? WHERE id = ?', at, id);
+    run("UPDATE cash_moves SET created_at = ? WHERE ref_type = 'invoice' AND ref_id = ?", at, id);
+    run('UPDATE payments SET created_at = ? WHERE invoice_id = ?', at, id);
+  });
 
   const t1 = ticket(c1, 'Samsung', 'Galaxy A54', 'الباغة مكسورة والصورة واللمس شغالين', 'تغيير باغة', 700, 0, { place: 'A1-1', serial: '356789101112131', assigned_to: tech?.id || admin.id, deposit: { amount: 200, method: 'vodafone_cash' } });
   S.addTicketItem({ ticket_id: t1.id, item_id: items[0].id }, admin);
