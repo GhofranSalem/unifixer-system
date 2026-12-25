@@ -3,6 +3,7 @@
 const crypto = require('node:crypto');
 const { tx, all, get, run } = require('./db');
 const notify = require('./notify');
+const X = require('./shop');
 const M = require('./money'); // loads this file too: M is only used inside functions
 const { fold, foldSql, latinDigits, phoneQuery, intlPhone } = require('./text');
 
@@ -117,7 +118,9 @@ const DEFAULT_SETTINGS = {
   commission_reception_fee: 10,  // taken off once per repair, before the technician's share
   warranty_commission_back: true, // a warranty return takes the commission back from the first technician
   // Optional screens. A shop turns on only what it uses.
-  features: { treasury: false, shifts: false, credit: false, slots: false },
+  features: { treasury: false, shifts: false, credit: false, slots: false, suppliers: false, fits: false, payroll: false, wanted: false, followup: false, dealers: false },
+  followup_days: 7,
+  followup_text: 'أهلًا {الاسم}، {المحل} بيطمن عليك. جهازك {الجهاز} شغال تمام؟ لو فيه أي ملاحظة ابعتلنا.',
   method_accounts: {},           // payment method → account id
   expense_categories: ['إيجار', 'مرتبات', 'كهرباء ومياه', 'إنترنت وتليفون', 'مواصلات وشحن', 'ضيافة', 'أدوات وعدة', 'تسويق', 'أخرى'],
   slot_sections: ['A0', 'A1', 'B0', 'B1'],
@@ -173,6 +176,7 @@ function updateSettings(patch) {
   if ('public_url' in patch && patch.public_url && !/^https?:\/\/[^\s"'<>]+$/i.test(patch.public_url)) throw new AppError('رابط الموقع لازم يبدأ بـ https://');
   if ('slot_sections' in patch) patch.slot_sections = [...new Set(patch.slot_sections.map(placeName))];
   if ('slot_count' in patch) { patch.slot_count = int(patch.slot_count); if (patch.slot_count < 1 || patch.slot_count > 9) throw new AppError('عدد الأجهزة في الدرج من 1 لـ 9'); }
+  if ('followup_days' in patch) { patch.followup_days = int(patch.followup_days); if (patch.followup_days < 1 || patch.followup_days > 90) throw new AppError('المتابعة بعد التسليم من يوم لـ 90 يوم'); }
   for (const k of ['tech_can_sell', 'warranty_commission_back']) if (k in patch) patch[k] = !!patch[k];
   if ('features' in patch) {
     const given = patch.features && typeof patch.features === 'object' ? patch.features : {};
@@ -234,7 +238,8 @@ function getCustomer(id) {
   return c;
 }
 function saveCustomer(data, id = null) {
-  const f = ['first_name', 'last_name', 'phone', 'email', 'company', 'address', 'notes', 'credit_allowed', 'credit_limit'].filter((k) => !k.startsWith('credit_') || k in data);
+  const f = ['first_name', 'last_name', 'phone', 'email', 'company', 'address', 'notes', 'credit_allowed', 'credit_limit', 'dealer'].filter((k) => !(k.startsWith('credit_') || k === 'dealer') || k in data);
+  if ('dealer' in data) data = { ...data, dealer: data.dealer ? 1 : 0 };
   if ('credit_allowed' in data) data = { ...data, credit_allowed: data.credit_allowed ? 1 : 0 };
   if ('credit_limit' in data) data = { ...data, credit_limit: Math.max(0, money(data.credit_limit)) };
   if ('phone' in data) data = { ...data, phone: latinDigits(data.phone).trim() };
@@ -271,8 +276,8 @@ function getItem(id) {
   return i;
 }
 function saveItem(data, id = null, actor) {
-  const f = ['sku', 'name', 'category', 'kind', 'cost', 'price', 'min_stock', 'supplier', 'supplier_sku', 'barcode', 'taxable'];
-  const val = (k) => (['cost', 'price', 'min_stock'].includes(k) ? Number(data[k]) || 0 : k === 'taxable' ? (data[k] === false || data[k] === 0 ? 0 : 1) : k === 'sku' ? (data[k] ? String(data[k]) : null) : String(data[k] ?? ''));
+  const f = ['sku', 'name', 'category', 'kind', 'cost', 'price', 'dealer_price', 'min_stock', 'supplier', 'supplier_sku', 'barcode', 'taxable'];
+  const val = (k) => (['cost', 'price', 'dealer_price', 'min_stock'].includes(k) ? Number(data[k]) || 0 : k === 'taxable' ? (data[k] === false || data[k] === 0 ? 0 : 1) : k === 'sku' ? (data[k] ? String(data[k]) : null) : String(data[k] ?? ''));
   return tx(() => {
     if (id) {
       if (!get('SELECT 1 FROM items WHERE id = ?', id)) throw notFound('الصنف');
@@ -721,19 +726,21 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
       customer_id = int(customer_id);
     } else customer_id = null;
     if (!finalLines.length) throw new AppError('الفاتورة لازم يكون فيها بند واحد على الأقل');
+    const dealer = s.features.dealers && customer_id && get('SELECT dealer FROM customers WHERE id = ?', customer_id)?.dealer;
+    const listPrice = (item) => (dealer && item.dealer_price > 0 ? item.dealer_price : item.price);
     const norm = finalLines.map((l) => {
       const item = l.item_id ? get('SELECT * FROM items WHERE id = ?', l.item_id) : null;
       if (l.item_id && !item) throw notFound('الصنف');
       return {
         item_id: item?.id || null, description: String(l.description || item?.name || 'صنف'), qty: l.from_ticket ? num(l.qty, 1) : posQty(l.qty ?? 1),
-        unit_price: Math.max(0, money(l.unit_price ?? item?.price ?? 0)), unit_cost: Math.max(0, num(l.unit_cost ?? item?.cost ?? 0)),
+        unit_price: Math.max(0, money(l.unit_price ?? (item ? listPrice(item) : 0))), unit_cost: Math.max(0, num(l.unit_cost ?? item?.cost ?? 0)),
         taxable: l.taxable ?? item?.taxable ?? 1 ? 1 : 0, from_ticket: !!l.from_ticket,
       };
     });
     const totals = calcTotals(norm, discount, Number(s.tax_rate) || 0);
     if (!M.isManager(actor)) {
       // Below the listed price only as far as the owner allows. Repair lines were priced when the job was agreed.
-      const listed = norm.reduce((a, l) => a + l.qty * Math.max(l.unit_price, l.from_ticket || !l.item_id ? 0 : get('SELECT price FROM items WHERE id = ?', l.item_id).price), 0);
+      const listed = norm.reduce((a, l) => a + l.qty * Math.max(l.unit_price, l.from_ticket || !l.item_id ? 0 : listPrice(get('SELECT * FROM items WHERE id = ?', l.item_id))), 0);
       if (totals.subtotal - totals.discount < listed * (1 - s.staff_max_discount / 100) - 0.004) throw new AppError(`الخصم أكبر من المسموح ليك (${s.staff_max_discount}%). كلّم المدير`, 403);
       const short = norm.find((l) => l.item_id && !l.from_ticket && get("SELECT 1 FROM items WHERE id = ? AND kind <> 'service' AND stock < ?", l.item_id, l.qty));
       if (short && !allow_short) throw new AppError(`المتاح من "${short.description}" أقل من المطلوب`);
@@ -924,6 +931,7 @@ function receivePO({ po_id, lines }, actor) {
     if (po.status === 'cancelled') throw new AppError('أمر الشراء ملغي');
     if (po.status === 'received') throw new AppError('أمر الشراء اتستلم بالكامل');
     const todo = lines?.length ? lines : po.lines.map((l) => ({ line_id: l.id, qty: l.qty - l.received_qty }));
+    let value = 0;
     for (const { line_id, qty: rawQty } of todo) {
       const l = po.lines.find((x) => x.id === Number(line_id));
       if (!l) throw new AppError(`البند ${line_id} مش في أمر الشراء ده`);
@@ -931,9 +939,13 @@ function receivePO({ po_id, lines }, actor) {
       if (qty === 0) continue;
       if (qty < 0) throw new AppError('الكمية المستلمة ما ينفعش تكون بالسالب');
       run('UPDATE po_lines SET received_qty = received_qty + ? WHERE id = ?', qty, line_id);
+      const item = get('SELECT stock, cost FROM items WHERE id = ?', l.item_id); const had = Math.max(0, item.stock);
       adjustStock({ item_id: l.item_id, qty, reason: 'استلام مشتريات', ref: po.number }, actor);
-      if (l.unit_cost) run('UPDATE items SET cost = ? WHERE id = ?', l.unit_cost, l.item_id);
+      // Cost is the average of what is on the shelf and what just arrived, so one dear batch doesn't reprice old stock.
+      if (l.unit_cost) run('UPDATE items SET cost = ? WHERE id = ?', money((had * (item.cost || l.unit_cost) + qty * l.unit_cost) / (had + qty)), l.item_id);
+      value += qty * l.unit_cost;
     }
+    X.goodsReceived(po, value, actor);
     const after = getPO(po_id);
     const full = after.lines.every((l) => l.received_qty >= l.qty);
     run('UPDATE purchase_orders SET status = ?, received_at = ? WHERE id = ?', full ? 'received' : 'partial', full ? now() : null, po_id);
@@ -1018,10 +1030,12 @@ function report({ from, to } = {}) {
   const commissions = money(get(`SELECT COALESCE(SUM(amount),0) AS v FROM commissions WHERE ${between}`, f, t).v);
   const cashOf = (type) => money(get(`SELECT COALESCE(SUM(amount),0) AS v FROM cash_moves WHERE type = ? AND ${between}`, type, f, t).v);
   const warrantyCost = money(get(`SELECT COALESCE(SUM(i.qty * i.unit_cost),0) AS v FROM ticket_items i JOIN tickets t ON t.id = i.ticket_id WHERE t.warranty_of IS NOT NULL AND t.invoice_id IS NULL AND ${day('t.created_at')} BETWEEN ? AND ?`, f, t).v);
-  const other = { expenses: money(expenses.reduce((a, x) => a + x.amount, 0)), commissions, warranty_cost: warrantyCost, shift_diff: cashOf('shift_diff'), other_income: cashOf('other_income') };
+  // With staff pay switched on, what was handed to staff replaces earned commission, which is part of that pay.
+  const staffPaid = s.features.payroll ? money(get(`SELECT COALESCE(SUM(amount),0) AS v FROM payroll_moves WHERE type IN ('pay','advance') AND ${between}`, f, t).v) : null;
+  const other = { staff_paid: staffPaid, expenses: money(expenses.reduce((a, x) => a + x.amount, 0)), commissions, warranty_cost: warrantyCost, shift_diff: cashOf('shift_diff'), other_income: cashOf('other_income') };
   return {
     refunds: { n: back.n, amount: money(back.amount) }, expenses,
-    net: { gross_profit: gross, ...other, profit: money(gross - other.expenses - other.commissions - other.warranty_cost + other.shift_diff + other.other_income) },
+    net: { gross_profit: gross, ...other, profit: money(gross - other.expenses - (staffPaid ?? other.commissions) - other.warranty_cost + other.shift_diff + other.other_income) },
     from: f, to: t, currency: s.currency, timezone: s.timezone,
     sales: { ...sales, revenue: money(sales.revenue), tax: money(sales.tax), outstanding: money(sales.outstanding), cogs: money(cogs), gross_profit: gross },
     daily: all(`SELECT ${day('created_at')} AS day, ROUND(SUM(total),2) AS revenue, SUM(n) AS invoices FROM (SELECT created_at, total, 1 AS n FROM invoices WHERE status <> 'void' UNION ALL SELECT created_at, -amount, 0 FROM refunds) WHERE ${between} GROUP BY day ORDER BY day`, f, t),

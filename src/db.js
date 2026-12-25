@@ -155,6 +155,30 @@ const MIGRATIONS = [
   ALTER TABLE tickets ADD COLUMN warranty_of INTEGER REFERENCES tickets(id);
   ALTER TABLE tickets ADD COLUMN delivered_at TEXT;
   ALTER TABLE tickets ADD COLUMN warranty_until TEXT;
+  UPDATE tickets SET delivered_at = closed_at, warranty_until = CASE WHEN warranty_days > 0 THEN date(closed_at, '+' || warranty_days || ' days') END
+    WHERE closed_at IS NOT NULL AND invoice_id IS NOT NULL;
+  `,
+  // Suppliers' balances, part compatibility, staff pay, requested parts, follow-up and dealer prices.
+  `
+  CREATE TABLE suppliers (id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+  CREATE TABLE supplier_moves (
+    id INTEGER PRIMARY KEY, supplier_id INTEGER NOT NULL REFERENCES suppliers(id), type TEXT NOT NULL, amount REAL NOT NULL CHECK (amount <> 0),
+    note TEXT NOT NULL DEFAULT '', po_id INTEGER REFERENCES purchase_orders(id), user_id INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+  CREATE INDEX idx_supplier_moves ON supplier_moves(supplier_id);
+  CREATE TABLE fit_groups (id INTEGER PRIMARY KEY, part_type TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+  CREATE TABLE fit_models (id INTEGER PRIMARY KEY, group_id INTEGER NOT NULL REFERENCES fit_groups(id), model TEXT NOT NULL, model_key TEXT NOT NULL, UNIQUE (group_id, model_key));
+  CREATE INDEX idx_fit_key ON fit_models(model_key);
+  CREATE TABLE payroll_moves (
+    id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), month TEXT NOT NULL, type TEXT NOT NULL CHECK (type IN ('advance','bonus','deduction','pay')),
+    amount REAL NOT NULL CHECK (amount > 0), note TEXT NOT NULL DEFAULT '', created_by INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+  CREATE INDEX idx_payroll_month ON payroll_moves(month, user_id);
+  CREATE TABLE wanted (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL, customer_name TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open', user_id INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+  ALTER TABLE users ADD COLUMN salary REAL NOT NULL DEFAULT 0;
+  ALTER TABLE tickets ADD COLUMN followed_up_at TEXT;
+  ALTER TABLE customers ADD COLUMN dealer INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE items ADD COLUMN dealer_price REAL NOT NULL DEFAULT 0;
   `,
 ];
 

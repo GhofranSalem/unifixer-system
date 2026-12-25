@@ -21,6 +21,9 @@ Run the tests on **both** runtimes when you touch the database, transactions, th
 | Path | What it is |
 |---|---|
 | `src/services.js` | All business logic: tickets, invoices, payments, stock, deposits, store credit, reports, settings |
+| `src/money.js` | Accounts, shifts, refunds, customer credit, technician commission |
+| `src/shop.js` | Optional extras: suppliers, part compatibility, staff pay, requested parts, follow-up, bulk prices |
+| `src/backup.js` | Backup and restore |
 | `src/api.js` | REST routes (`add(method, path, role, handler)`) and error handling |
 | `src/mcp.js` | MCP server: tool definitions for Claude and ChatGPT |
 | `src/auth.js` | Users, roles, sessions, API keys, login throttling |
@@ -29,7 +32,7 @@ Run the tests on **both** runtimes when you touch the database, transactions, th
 | `src/app.js` | Framework-free fetch handler shared by both runtimes; security headers |
 | `server.js` / `src/worker.mjs` | Node.js entry / Cloudflare Worker + Durable Object entry |
 | `public/` | Single-page web app (vanilla JS, no build step) and the customer tracking page |
-| `test/app.test.js` | End-to-end tests over HTTP and MCP |
+| `test/app.test.js`, `test/money.test.js` | End-to-end tests over HTTP and MCP (against wrangler: `TEST_URL` and `MONEY_TEST_URL`, each a fresh, empty instance) |
 | `src/text.js` | Arabic search folding, Arabic digits, Egyptian phone numbers |
 | `demo/`, `scripts/build-demo.mjs` | Browser-only demo for GitHub Pages: the real `src/` code on sql.js, with `demo/auth.js` in place of `src/auth.js` (`npm run demo`) |
 | `docs/PRODUCT.md` | Product truth: what the app does and doesn't do. Keep it in sync with the code |
@@ -41,7 +44,7 @@ Run the tests on **both** runtimes when you touch the database, transactions, th
 3. **No supplier links or ads.** The upstream project adds links to a parts supplier; this copy removed them. Don't bring them back.
 4. **Money and stock changes go through `tx()`** so a failure rolls everything back. Use `money()` for currency rounding, `posQty()` for quantities from clients, and `lim()` for list limits.
 5. **Never trust client input for internal flags.** For example, `from_ticket` on invoice lines is set by the server only; route params (ticket, invoice, customer ids) always override the request body (`{ ...c.body, ticket_id: c.id }`).
-6. **Roles:** `tech` < `manager` < `admin`. API keys act as `manager`. Check the role on every new route.
+6. **Roles:** `tech` < `cashier` < `manager` < `admin`, plus the route level `sell` (cashier and up, and technicians when the owner allows it). API keys act as `manager`, but routes that move cash call `person(c)`, which refuses them. Cost fields are removed from every answer to anyone below manager (`hideCosts` in `src/api.js`); add new cost fields there.
 7. **Errors:** throw `AppError(message, status)` for anything the user can fix. Database constraint errors are translated by `friendlyError()`; never return raw SQL errors.
 8. **No new runtime dependencies** without a strong reason. Everything must run on both Node.js and Cloudflare Workers (web-standard `Request`/`Response`, no Node-only APIs in shared code).
 9. **Frontend:** strict Content-Security-Policy, so no inline scripts or `onclick=` attributes. Escape all user text with `esc()` before inserting HTML.
@@ -50,7 +53,10 @@ Run the tests on **both** runtimes when you touch the database, transactions, th
 11. **Statuses:** `closed_statuses`, `ready_statuses` and `cancelled_statuses` are settings. Never compare with a status name in code.
 12. **Payment methods** live in `PAY_METHODS` (`src/services.js`) and in the copy in `public/app.js`; change both.
 13. **Search** goes through `fold()`/`foldSql()` so أ/إ/ا, ة/ه and ى/ي match, and phones through `phoneQuery()`.
-14. **Backup** (`GET /api/backup`, admin) must never contain password hashes, API keys or the `kv` table.
+14. **Backup** (`GET /api/backup`, admin) must never contain password hashes, API keys or the `kv` table. Restore replaces everything in one `tx()` or changes nothing.
+15. **Cash:** only `postCash()` writes `cash_moves`. Rows are never edited or deleted; a mistake gets an opposite row. Payments go through `postPayment()`.
+16. **Commission:** only `settleCommission()` writes `commissions`. Call it after anything that changes what is paid, refunded or who did the job. Reports read the rows, never the current rate.
+17. **Optional screens** are keys of `features` in the settings, off by default. A feature that is off must not change how the rest behaves.
 
 ## When you change behaviour
 

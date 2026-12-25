@@ -190,6 +190,68 @@ test('money, warranty and staff limits', async (t) => {
     assert.ok(!('place' in await as()('GET', `/track/${a.tracking_code}`)));
   });
 
+  await t.test('suppliers: goods received are owed, payments leave the drawer, cost is averaged', async () => {
+    await owner('PUT', '/settings', { features: { suppliers: true } });
+    const it = await owner('POST', '/items', { name: 'Battery', cost: 100, price: 200, stock: 10 });
+    const po = await owner('POST', '/purchase-orders', { supplier: 'مؤسسة النور', lines: [{ item_id: it.id, qty: 10, unit_cost: 200 }] });
+    await owner('POST', `/purchase-orders/${po.id}/receive`, { lines: [{ line_id: po.lines[0].id, qty: 4 }] });
+    await owner('POST', `/purchase-orders/${po.id}/receive`, {});
+    assert.equal((await owner('GET', `/items/${it.id}`)).cost, 150);
+    const [sup] = await owner('GET', '/suppliers'); assert.equal(sup.owed, 2000);
+    const d0 = await drawer();
+    await refused(owner('POST', `/suppliers/${sup.id}/moves`, { type: 'payment', amount: 2001, account_id: d0.id }), /أكبر/);
+    assert.equal((await owner('POST', `/suppliers/${sup.id}/moves`, { type: 'payment', amount: 200, account_id: d0.id })).owed, 1800);
+    assert.equal((await drawer()).balance, d0.balance - 200);
+    await refused(owner('POST', '/suppliers', { name: 'مؤسسه النور' }), /قبل كده/);
+  });
+
+  await t.test('parts compatibility: search, merge only when asked, stock shown, suggestions from repairs', async () => {
+    await owner('PUT', '/settings', { features: { fits: true } });
+    const g = await owner('POST', '/fits', { part_type: 'شاشة', models: ['Galaxy A54', 'Galaxy A34'] });
+    await refused(owner('POST', '/fits', { part_type: 'شاشه', models: ['galaxy a34', 'Galaxy X1'] }), /ادمجهم/, 409);
+    assert.equal((await tech('GET', '/fits?q=A34'))[0].models.length, 2);
+    assert.equal((await owner('POST', '/fits', { part_type: 'شاشة', models: ['galaxy a34', 'Galaxy X1'], merge: true })).models.length, 3);
+    assert.equal((await tech('GET', '/fits')).length, 1);
+    await owner('POST', '/items', { name: 'شاشة Galaxy X1', stock: 3 }); await owner('POST', '/items', { name: 'شاشة Galaxy X12', stock: 3 }); await owner('POST', '/items', { name: 'بطارية Galaxy X1', stock: 3 });
+    assert.deepEqual((await tech('GET', '/fits?q=a54'))[0].parts.map((p) => p.name), ['شاشة Galaxy X1']);
+    const used = await owner('POST', '/items', { name: 'Flex', category: 'فلاتة', stock: 5 });
+    for (const model of ['M1', 'M2']) { const k = await owner('POST', '/tickets', { customer_id: cust.id, brand: 'Z', model, issue: 'x', items: [{ item_id: used.id }] }); await owner('PUT', `/tickets/${k.id}`, { status: DONE }); }
+    assert.deepEqual((await owner('GET', '/fits/suggestions')).find((x) => x.item === 'Flex').models, ['Z M1', 'Z M2']);
+    const r = await owner('POST', '/fits/import', { rows: [['بطارية', 'P1', 'P2'], ['بطارية', 'P3']] });
+    assert.equal(r.added, 1); assert.equal(r.bad[0].line, 2);
+    await refused(tech('POST', '/fits', { part_type: 'x', models: ['a', 'b'] }), null, 403);
+    await owner('DELETE', `/fits/${g.id}`);
+  });
+
+  await t.test('staff pay: salary, commission, advance and what is left', async () => {
+    await owner('PUT', '/settings', { features: { payroll: true } });
+    await owner('PUT', `/payroll/${T.id}/salary`, { salary: 3000 });
+    const row = (x) => x.staff.find((u) => u.id === T.id);
+    const a = row(await owner('GET', '/payroll')); assert.equal(a.left, 3000 + a.commission); assert.equal(a.commission, await earned());
+    const d0 = await drawer();
+    let s = row(await owner('POST', `/payroll/${T.id}/moves`, { type: 'advance', amount: 100, account_id: d0.id }));
+    s = row(await owner('POST', `/payroll/${T.id}/moves`, { type: 'deduction', amount: 50 }));
+    assert.equal(s.left, a.left - 150); assert.equal((await drawer()).balance, d0.balance - 100);
+    await refused(owner('POST', `/payroll/${T.id}/moves`, { type: 'pay', amount: s.left + 1, account_id: d0.id }), /الباقي/);
+    assert.equal((await owner('GET', '/reports')).net.staff_paid, 100);
+    await refused(cashier('GET', '/payroll'), null, 403);
+  });
+
+  await t.test('requested parts, follow-up, dealer prices and bulk price change', async () => {
+    await owner('PUT', '/settings', { features: { wanted: true, followup: true, dealers: true } });
+    await tech('POST', '/wanted', { name: 'Case', phone: '01011112222' }); const [w] = await tech('GET', '/wanted');
+    assert.equal(w.whatsapp.phone, '201011112222');
+    await tech('PUT', `/wanted/${w.id}`, { status: 'done' }); assert.equal((await tech('GET', '/wanted')).length, 0);
+    assert.deepEqual(await tech('GET', '/followups'), []); // nothing was delivered a week ago
+    const it = await owner('POST', '/items', { name: 'Cable', category: 'كابلات', kind: 'product', cost: 30, price: 100, dealer_price: 60, stock: 9 });
+    const dealer = await owner('POST', '/customers', { first_name: 'Dealer', dealer: true });
+    assert.equal((await cashier('POST', '/invoices', { customer_id: dealer.id, lines: [{ item_id: it.id }], payments: [{ method: 'cash' }] })).total, 60);
+    await refused(cashier('POST', '/invoices', { customer_id: cust.id, lines: [{ item_id: it.id, unit_price: 60 }], payments: [{ method: 'cash' }] }), /الخصم/, 403);
+    const look = await owner('POST', '/reprice', { category: 'كابلات', percent: 12 });
+    assert.equal(look.rows[0].new_price, 110); assert.equal((await owner('GET', `/items/${it.id}`)).price, 100);
+    await owner('POST', '/reprice', { category: 'كابلات', percent: 12, apply: true }); assert.equal((await owner('GET', `/items/${it.id}`)).price, 110);
+  });
+
   await t.test('restore brings everything back, or changes nothing', async () => {
     const file = await owner('GET', '/backup');
     assert.ok(!JSON.stringify(file).includes('password_hash'));

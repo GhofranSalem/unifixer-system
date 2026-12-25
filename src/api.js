@@ -4,6 +4,7 @@ const S = require('./services');
 const A = require('./auth');
 const M = require('./money');
 const B = require('./backup');
+const X = require('./shop');
 const { seedDemo } = require('./seed');
 
 const COOKIE = 'orp_session';
@@ -18,7 +19,7 @@ const add = (method, path, access, fn) => {
 
 const person = (c) => { if (!c.user.id) throw new S.AppError('العملية دي محتاجة شخص مسجّل دخول', 403); return c.user; };
 // Who may buy on credit, and how much, is a manager's decision.
-const customerBody = (c) => { if (M.isManager(c.user)) return c.body; const { credit_allowed, credit_limit, ...rest } = c.body; return rest; };
+const customerBody = (c) => { if (M.isManager(c.user)) return c.body; const { credit_allowed, credit_limit, dealer, ...rest } = c.body; return rest; };
 // What the shop paid for things is for managers only.
 const hideCosts = (k, v) => (['cost', 'unit_cost', 'supplier_sku'].includes(k) ? undefined : v);
 
@@ -119,6 +120,27 @@ add('GET', '/treasury/moves', 'manager', (c) => M.cashMoves(c.query));
 add('POST', '/treasury/entries', 'sell', (c) => M.addCashEntry(c.body, person(c)));
 add('POST', '/treasury/transfers', 'manager', (c) => M.transferCash(c.body, person(c)));
 add('POST', '/treasury/moves/:id/reverse', 'manager', (c) => M.reverseMove({ id: c.id, reason: c.body.reason }, person(c)));
+// ---- optional extras
+add('GET', '/suppliers', 'manager', () => X.suppliers());
+add('POST', '/suppliers', 'manager', (c) => X.saveSupplier(c.body));
+add('GET', '/suppliers/:id', 'manager', (c) => X.supplier(c.id));
+add('PUT', '/suppliers/:id', 'manager', (c) => X.saveSupplier(c.body, c.id));
+add('POST', '/suppliers/:id/moves', 'manager', (c) => X.supplierMove({ ...c.body, supplier_id: c.id }, person(c)));
+add('GET', '/fits', 'tech', (c) => X.findFits(c.query));
+add('GET', '/fits/suggestions', 'manager', () => X.suggestFits());
+add('POST', '/fits', 'manager', (c) => X.saveFit(c.body));
+add('POST', '/fits/import', 'manager', (c) => X.importFits(c.body));
+add('PUT', '/fits/:id', 'manager', (c) => X.saveFit(c.body, c.id));
+add('DELETE', '/fits/:id', 'manager', (c) => X.deleteFit(c.id));
+add('GET', '/payroll', 'admin', (c) => X.payroll(c.query));
+add('PUT', '/payroll/:id/salary', 'admin', (c) => X.setSalary({ salary: c.body.salary, user_id: c.id }, person(c)));
+add('POST', '/payroll/:id/moves', 'admin', (c) => X.payrollMove({ ...c.body, user_id: c.id }, person(c)));
+add('GET', '/wanted', 'tech', (c) => X.wanted({ all: c.query.all === '1' }));
+add('POST', '/wanted', 'tech', (c) => X.saveWanted(c.body, null, c.user));
+add('PUT', '/wanted/:id', 'tech', (c) => X.saveWanted(c.body, c.id, c.user));
+add('GET', '/followups', 'tech', () => X.followups());
+add('POST', '/followups/:id', 'tech', (c) => X.followedUp(c.id));
+add('POST', '/reprice', 'manager', (c) => X.reprice(c.body, c.user));
 add('POST', '/accounts', 'admin', (c) => M.saveAccount(c.body, null, c.user));
 add('PUT', '/accounts/:id', 'admin', (c) => M.saveAccount(c.body, c.id, c.user));
 add('POST', '/shifts', 'sell', (c) => M.openShift(c.body, person(c)));

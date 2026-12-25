@@ -1,10 +1,11 @@
 // Sample data so a new shop can try every screen. Used by `npm run seed` and the setup wizard.
 const S = require('./services');
 const M = require('./money');
+const X = require('./shop');
 
 function seedDemo(admin, tech = null) {
   // Every optional screen is on, so there is something to try; a real shop starts with them off.
-  S.updateSettings({ features: { treasury: true, shifts: false, credit: true, slots: true } });
+  S.updateSettings({ features: { treasury: true, shifts: false, credit: true, slots: true, suppliers: true, fits: true, payroll: true, wanted: true, followup: true, dealers: true } });
   const [drawer] = M.treasury(admin).accounts;
   M.saveAccount({ opening: 2000 }, drawer.id, admin);
   // Prices, people and suppliers below are made up.
@@ -58,6 +59,10 @@ function seedDemo(admin, tech = null) {
   S.saveCustomer({ first_name: 'هبة', last_name: 'مصطفى', phone: '01000000004', credit_allowed: true, credit_limit: 1000 }, c4.id);
   S.createInvoice({ customer_id: c4.id, lines: [{ item_id: items[5].id, qty: 2 }] }, admin);
   M.addCashEntry({ account_id: drawer.id, amount: 150, category: 'مواصلات وشحن', note: 'توصيل قطع' }, admin);
+  X.supplierMove({ supplier_id: X.saveSupplier({ name: 'مورد تجريبي', phone: '01000000009' }).id, type: 'opening', amount: 3500, note: 'بضاعة قديمة' }, admin);
+  X.saveFit({ part_type: 'شاشات', models: ['Samsung A54', 'موديل تجريبي أ'], note: 'مثال للتجربة، مش معلومة حقيقية' });
+  X.setSalary({ user_id: tech?.id || admin.id, salary: 5000 }, admin);
+  X.saveWanted({ name: 'جراب iPhone 13 شفاف', customer_name: 'منى إبراهيم', phone: '01000000002' }, null, admin);
   S.bookAppointment({ name: 'سارة', phone: '01000000005', starts_at: `${d(0)}T18:00`, title: 'كشف على iPad' }, admin);
 }
 
